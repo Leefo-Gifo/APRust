@@ -46,6 +46,9 @@ const ICONS = {
   dl: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
   dollar: '<line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
   alert: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
+  refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  play: '<polygon points="6 4 20 12 6 20 6 4"/>',
 };
 const ic = (k, s = 15) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k] || ''}</svg>`;
 
@@ -193,10 +196,11 @@ function toast(msg, color = 'var(--green)') {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
 }
 function openModal(title, bodyHtml, opts = {}) {
+  closeTreeCtx();
   const root = document.getElementById('modal-root');
   root.classList.remove('hidden');
   root.innerHTML = `
-    <div class="modal-box ${opts.wide ? 'wide' : opts.sm ? 'sm' : ''} fade-up">
+    <div class="modal-box ${opts.xl ? 'xl' : opts.wide ? 'wide' : opts.sm ? 'sm' : ''} fade-up">
       <div class="modal-hdr">
         <h3 class="modal-title">${opts.icon ? `<span style="color:var(--accent-text)">${ic(opts.icon, 16)}</span>` : ''}${esc(title)}</h3>
         <button type="button" class="modal-close" onclick="closeModal()" aria-label="Close">✕</button>
@@ -205,11 +209,12 @@ function openModal(title, bodyHtml, opts = {}) {
     </div>`;
 }
 function closeModal() {
+  closeTreeCtx();
   const root = document.getElementById('modal-root');
   root.classList.add('hidden');
   root.innerHTML = '';
 }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeTreeCtx(); closeModal(); } });
 
 // =============================================================================
 // App State
@@ -1916,23 +1921,253 @@ async function openDepositsModal() {
       </table>
     </div>`, { icon: 'dollar', wide: true });
 }
+const ftreeState = {
+  files: [],
+  expanded: new Set(),
+  selected: null,
+  initialized: false,
+  nodeMap: {},
+};
+
+function closeTreeCtx() {
+  const el = document.getElementById('ftree-ctx');
+  if (el) el.remove();
+}
+document.addEventListener('click', closeTreeCtx);
+
+function ftreeKindForSegment(seg, depth, isLeafFolder) {
+  const low = seg.toLowerCase();
+  if (low === 'campus-wide' || low === 'shared assets' || low.startsWith('location_') || low.startsWith('property_')) return 'loc';
+  if (low === 'root' || low.startsWith('tenant_')) return 'person';
+  if (isLeafFolder || low.includes('ledger') || low.includes('summar') || low.includes('bill') || low.includes('receipt') || low.includes('export') || low.includes('settlement')) return 'folder';
+  return depth <= 1 ? 'loc' : 'folder';
+}
+
+function ftreeNormalizeParts(relPath) {
+  const parts = String(relPath || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!parts.length) return parts;
+  const firstLow = parts[0].toLowerCase();
+  // Mirror Campus-Wide / Shared Assets / Root hierarchy for non-Location shared files
+  if (!firstLow.startsWith('location_')) {
+    if (firstLow === 'campus-wide') return parts;
+    if (parts.length === 1) {
+      const fLow = parts[0].toLowerCase();
+      if (fLow.includes('water')) return ['Campus-Wide', 'Shared Assets', 'Root', 'Master Water Ledger', parts[0]];
+      if (fLow.includes('summary') || fLow.includes('monthly')) return ['Campus-Wide', 'Shared Assets', 'Root', 'Monthly Summaries', parts[0]];
+      return ['Campus-Wide', 'Shared Assets', 'Root', 'Exports', parts[0]];
+    }
+    const folder = parts[0].replace(/_/g, ' ');
+    return ['Campus-Wide', 'Shared Assets', 'Root', folder, ...parts.slice(1)];
+  }
+  return parts;
+}
+
+function buildFileTree(files) {
+  const root = { key: '__root__', name: 'Root', kind: 'folder', isDir: true, children: new Map(), files: [] };
+  for (const f of files) {
+    const parts = ftreeNormalizeParts(f.rel_path || f.name);
+    if (!parts.length) continue;
+    let cur = root;
+    let pathKey = '';
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i];
+      pathKey = pathKey ? `${pathKey}/${seg}` : seg;
+      if (!cur.children.has(seg)) {
+        cur.children.set(seg, { key: pathKey, name: seg, depth: i, isDir: true, children: new Map(), files: [] });
+      }
+      cur = cur.children.get(seg);
+    }
+    cur.files.push(f);
+  }
+  const finalize = (node) => {
+    let count = node.files.length;
+    for (const ch of node.children.values()) {
+      count += finalize(ch);
+    }
+    node.count = count;
+    const hasSubDirs = node.children.size > 0;
+    node.kind = ftreeKindForSegment(node.name, node.depth || 0, !hasSubDirs && node.files.length > 0);
+    return count;
+  };
+  finalize(root);
+  return root;
+}
+
+function ftreeRenderRowsHtml() {
+  ftreeState.nodeMap = {};
+  let seq = 0;
+  const rows = [];
+  const tree = buildFileTree(ftreeState.files);
+
+  const renderDir = (node, depth) => {
+    const sortedDirs = Array.from(node.children.values()).sort((a, b) => a.name.localeCompare(b.name));
+    for (const dir of sortedDirs) {
+      const nid = `ft${seq++}`;
+      ftreeState.nodeMap[nid] = { isDir: true, key: dir.key, name: dir.name };
+      const isOpen = ftreeState.expanded.has(dir.key);
+      const isSel = ftreeState.selected === dir.key;
+      const showCount = dir.kind === 'folder';
+      const iconName = dir.kind === 'loc' ? 'properties' : dir.kind === 'person' ? 'owner' : 'folder';
+      const pad = 12 + depth * 22;
+      rows.push(`
+        <tr class="ftree-row ${isSel ? 'selected' : ''}" onclick="ftreeClickDir('${nid}')">
+          <td title="${esc(dir.name)}">
+            <div class="ftree-name" style="padding-left:${pad}px">
+              <span class="ftree-chev ${isOpen ? 'open' : ''}">▸</span>
+              <span class="ftree-ico ${dir.kind}">${ic(iconName, 14)}</span>
+              <span class="ftree-label">${esc(dir.name)}${showCount ? `<span class="ftree-cnt"> (${dir.count})</span>` : ''}</span>
+            </div>
+          </td>
+          <td style="color:var(--text-3)"></td>
+          <td class="num" style="color:var(--text-3)"></td>
+        </tr>`);
+      if (isOpen) renderDir(dir, depth + 1);
+    }
+
+    const sortedFiles = [...node.files].sort((a, b) => a.name.localeCompare(b.name));
+    for (const f of sortedFiles) {
+      const nid = `ft${seq++}`;
+      const fKey = `file:${f.path}`;
+      ftreeState.nodeMap[nid] = { isDir: false, key: fKey, path: f.path, name: f.name };
+      const isSel = ftreeState.selected === fKey;
+      const icoCls = f.ext === 'pdf' ? 'pdf' : 'sheet';
+      const pad = 12 + depth * 22 + 23;
+      rows.push(`
+        <tr class="ftree-row ${isSel ? 'selected' : ''}" onclick="ftreeSelectFile('${nid}')" ondblclick="ftreeOpenFile('${nid}')" oncontextmenu="ftreeContextMenu(event, '${nid}')">
+          <td title="${esc(f.rel_path || f.name)}">
+            <div class="ftree-name" style="padding-left:${pad}px">
+              <span class="ftree-ico ${icoCls}">${ic('file', 14)}</span>
+              <span class="ftree-label">${esc(f.name)}</span>
+            </div>
+          </td>
+          <td style="color:var(--text-2);font-variant-numeric:tabular-nums;font-size:12px">${esc(f.modified || '—')}</td>
+          <td class="num" style="color:var(--text-2);font-size:12px">${fmtSize(f.size_bytes)}</td>
+        </tr>`);
+    }
+  };
+
+  renderDir(tree, 0);
+  if (!rows.length) {
+    return `<tr><td colspan="3" style="text-align:center;color:var(--text-3);padding:34px 16px">No generated documents found yet.</td></tr>`;
+  }
+  return rows.join('');
+}
+
+function ftreeSeedDefaults() {
+  ftreeState.expanded.clear();
+  const tree = buildFileTree(ftreeState.files);
+  const seed = (node) => {
+    for (const dir of node.children.values()) {
+      // Expand top structural containers (Campus-Wide, Shared Assets, Root, Location_*, Property_*, Tenant_*),
+      // keep leaf file folders collapsed with (count) just like the native tree browser
+      if (dir.kind === 'loc' || dir.kind === 'person') {
+        ftreeState.expanded.add(dir.key);
+      }
+      seed(dir);
+    }
+  };
+  seed(tree);
+  ftreeState.initialized = true;
+}
+
+function ftreeRefreshBody() {
+  const tb = document.getElementById('ftree-tbody');
+  if (tb) tb.innerHTML = ftreeRenderRowsHtml();
+}
+function ftreeClickDir(nid) {
+  const n = ftreeState.nodeMap[nid];
+  if (!n) return;
+  ftreeState.selected = n.key;
+  if (ftreeState.expanded.has(n.key)) ftreeState.expanded.delete(n.key);
+  else ftreeState.expanded.add(n.key);
+  ftreeRefreshBody();
+}
+function ftreeSelectFile(nid) {
+  const n = ftreeState.nodeMap[nid];
+  if (!n) return;
+  ftreeState.selected = n.key;
+  ftreeRefreshBody();
+}
+function ftreeOpenFile(nid) {
+  const n = ftreeState.nodeMap[nid];
+  if (!n || !n.path) return;
+  closeTreeCtx();
+  openExternal(n.path);
+}
+async function ftreeRevealFile(nid) {
+  const n = ftreeState.nodeMap[nid];
+  if (!n || !n.path) return;
+  closeTreeCtx();
+  try { await invoke('reveal_in_folder_cmd', { path: n.path }); }
+  catch (e) { toast(String(e), 'var(--red)'); }
+}
+async function ftreeCopyPath(nid) {
+  const n = ftreeState.nodeMap[nid];
+  if (!n || !n.path) return;
+  closeTreeCtx();
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(n.path);
+    toast('Path copied to clipboard');
+  } catch (_) {
+    toast(n.path);
+  }
+}
+function ftreeContextMenu(e, nid) {
+  e.preventDefault();
+  e.stopPropagation();
+  const n = ftreeState.nodeMap[nid];
+  if (!n || n.isDir) return;
+  ftreeState.selected = n.key;
+  ftreeRefreshBody();
+  closeTreeCtx();
+  const menu = document.createElement('div');
+  menu.id = 'ftree-ctx';
+  menu.className = 'ftree-ctx';
+  const maxX = Math.max(12, window.innerWidth - 196);
+  const maxY = Math.max(12, window.innerHeight - 130);
+  menu.style.left = Math.min(e.clientX, maxX) + 'px';
+  menu.style.top = Math.min(e.clientY, maxY) + 'px';
+  menu.innerHTML = `
+    <button type="button" onclick="ftreeOpenFile('${nid}')">${ic('play', 13)} Open File</button>
+    <button type="button" onclick="ftreeRevealFile('${nid}')">${ic('folder', 13)} Show in Folder</button>
+    <button type="button" onclick="ftreeCopyPath('${nid}')">${ic('copy', 13)} Copy Path</button>`;
+  document.body.appendChild(menu);
+}
+async function refreshFilesModal() {
+  try {
+    ftreeState.files = await invoke('list_generated_files', { user_id: state.user.id });
+    if (!ftreeState.initialized) ftreeSeedDefaults();
+    ftreeRefreshBody();
+    toast(`Refreshed (${ftreeState.files.length} files)`);
+  } catch (e) { toast(String(e), 'var(--red)'); }
+}
 async function openFilesModal() {
-  const files = await invoke('list_generated_files', { user_id: state.user.id });
-  openModal('Generated Financial Documents', `
-    <div class="tbl-wrap" style="max-height:58vh;overflow-y:auto">
-      <table>
-        <thead><tr><th>File</th><th>Type</th><th class="num">Size</th><th class="num">Open</th></tr></thead>
-        <tbody>
-          ${files.length===0 ? `<tr><td colspan="4" style="text-align:center;color:var(--text-3)">No generated files yet.</td></tr>` : files.map((f) => `
+  try {
+    ftreeState.files = await invoke('list_generated_files', { user_id: state.user.id });
+    ftreeState.initialized = false;
+    ftreeState.selected = null;
+    ftreeSeedDefaults();
+    openModal('GENERATED FINANCIAL DOCUMENTS', `
+      <div class="ftree-banner">Showing all portfolio documents. Double-click a file to launch.</div>
+      <div class="ftree-toolbar">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="refreshFilesModal()">${ic('refresh', 13)} Refresh</button>
+      </div>
+      <div class="ftree-wrap" onscroll="closeTreeCtx()">
+        <table class="ftree-table">
+          <thead>
             <tr>
-              <td style="word-break:break-all;font-size:12px">${esc(f.rel_path)}</td>
-              <td><span class="badge b-gray">${esc(f.ext.toUpperCase())}</span></td>
-              <td class="num" style="color:var(--text-3)">${fmtSize(f.size_bytes)}</td>
-              <td class="num"><button type="button" class="ico-act" onclick="openExternal('${esc(f.path)}')">${ic('ext',12)}</button></td>
-            </tr>`).join('')}
-        </tbody>
-      </table>
-    </div>`, { icon: 'folder', wide: true });
+              <th>File Name</th>
+              <th class="col-mod">Modified</th>
+              <th class="col-size">Size</th>
+            </tr>
+          </thead>
+          <tbody id="ftree-tbody">${ftreeRenderRowsHtml()}</tbody>
+        </table>
+      </div>
+      <div class="ftree-hint">Double-click a file to open. Right-click for options.</div>`, { icon: 'folder', xl: true });
+  } catch (e) {
+    toast(String(e), 'var(--red)');
+  }
 }
 
 let settleState = { step: 1, damages: 0, desc: '', remarks: '' };
