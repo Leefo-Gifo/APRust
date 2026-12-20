@@ -196,6 +196,7 @@ pub struct GeneratedFileEntry {
     pub rel_path: String,
     pub ext: String,
     pub size_bytes: u64,
+    pub modified: String,
 }
 
 // =============================================================================
@@ -277,14 +278,25 @@ pub fn list_generated_files(user_id: i64) -> Vec<GeneratedFileEntry> {
             } else if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
                 let el = ext.to_lowercase();
                 if matches!(el.as_str(), "pdf" | "xlsx" | "csv") {
-                    let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                    let rel = p.strip_prefix(root).unwrap_or(&p).display().to_string();
+                    let meta = entry.metadata().ok();
+                    let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                    let modified = meta
+                        .and_then(|m| m.modified().ok())
+                        .map(|st| chrono::DateTime::<Local>::from(st).format("%Y-%m-%d %H:%M").to_string())
+                        .unwrap_or_default();
+                    let rel = p
+                        .strip_prefix(root)
+                        .unwrap_or(&p)
+                        .display()
+                        .to_string()
+                        .replace('\\', "/");
                     out.push(GeneratedFileEntry {
                         name: p.file_name().unwrap_or_default().to_string_lossy().to_string(),
                         path: p.display().to_string(),
                         rel_path: rel,
                         ext: el,
                         size_bytes,
+                        modified,
                     });
                 }
             }
