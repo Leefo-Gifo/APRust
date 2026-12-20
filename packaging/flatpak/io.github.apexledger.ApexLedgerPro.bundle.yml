@@ -1,0 +1,33 @@
+# Prebuilt-binary Flatpak manifest for Tauri v2 (GNOME 48 ships WebKit2GTK 4.1 & glibc 2.40)
+app-id: io.github.apexledger.ApexLedgerPro
+runtime: org.gnome.Platform
+runtime-version: '48'
+sdk: org.gnome.Sdk
+command: apex-ledger-pro
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-desktop
+  - --filesystem=xdg-config/ApexLedgerPro:create
+
+modules:
+  - name: apex-ledger-pro
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 apex-ledger-pro /app/bin/apex-ledger-pro
+      - install -Dm644 io.github.apexledger.ApexLedgerPro.desktop /app/share/applications/io.github.apexledger.ApexLedgerPro.desktop
+      - install -Dm644 io.github.apexledger.ApexLedgerPro.metainfo.xml /app/share/metainfo/io.github.apexledger.ApexLedgerPro.metainfo.xml
+      - install -Dm644 io.github.apexledger.ApexLedgerPro.svg /app/share/icons/hicolor/scalable/apps/io.github.apexledger.ApexLedgerPro.svg
+    sources:
+      - type: file
+        path: ../../target/release/apex-ledger-pro
+      - type: file
+        path: io.github.apexledger.ApexLedgerPro.desktop
+      - type: file
+        path: io.github.apexledger.ApexLedgerPro.metainfo.xml
+      - type: file
+        path: io.github.apexledger.ApexLedgerPro.svg

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.apexledger.ApexLedgerPro</id>
+  <name>Apex Ledger Pro</name>
+  <summary>Glassmorphic real estate &amp; tenant financial suite</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Apex Ledger Pro v1.0.0 is a pure-Rust offline desktop suite for landlords and property
+      managers. Manage properties, enforce single active tenancy, split shared campus water
+      pump electricity bills fairly by headcount, generate monthly bills with live Excel
+      ledgers, reconcile partial and FIFO payments deterministically, and export modern
+      ISO A4 Glass Pill dual-copy PDF invoices, receipts, and exit settlements.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.apexledger.ApexLedgerPro.desktop</launchable>
+  <provides>
+    <binary>apex-ledger-pro</binary>
+  </provides>
+  <categories>
+    <category>Office</category>
+    <category>Finance</category>
+  </categories>
+  <releases>
+    <release version="1.0.0" date="2026-12-20">
+      <description>
+        <p>First production-ready release: Apple-inspired glassmorphic UI with Auto/Light/Dark appearance, smart full-viewport layouts, Debit/Credit/Balance ledger tracking, ISO A4 Glass Pill + Midnight Slate PDFs, billing years through 2050, past/present-only report month selection, and automated SQLite v8 FIFO reconciliation.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1" />
+</component>

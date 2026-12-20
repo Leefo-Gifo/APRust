@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Apex Ledger Pro
+GenericName=Real Estate Financial Suite
+Comment=Glassmorphic rental property ledger, shared water billing, Excel formulas, and A4 PDF invoices
+Exec=apex-ledger-pro
+Icon=io.github.apexledger.ApexLedgerPro
+Terminal=false
+Categories=Office;Finance;
+Keywords=rent;property;landlord;ledger;invoice;billing;pdf;excel;
+StartupWMClass=io.github.apexledger.ApexLedgerPro
+StartupNotify=true
