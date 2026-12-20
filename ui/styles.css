@@ -710,7 +710,8 @@ tbody tr:hover td { background: var(--row-hover); }
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-pop);
 }
-.modal-box.wide { max-width: 720px; }
+.modal-box.wide { max-width: 760px; }
+.modal-box.xl { max-width: 860px; }
 .modal-box.sm { max-width: 430px; }
 .modal-hdr {
   display: flex; align-items: center; justify-content: space-between;
@@ -779,6 +780,75 @@ tbody tr:hover td { background: var(--row-hover); }
 .btn-outline-amber:hover:not(:disabled) {
   background: rgba(255, 159, 10, 0.22);
 }
+
+/* Hierarchical Tree File Browser (Light & Dark Apple Glass) */
+.ftree-banner {
+  padding: 10px 14px; border-radius: 10px;
+  background: var(--surface-inset); border: 1px solid var(--border);
+  font-size: 12.5px; color: var(--text-2); margin-bottom: 12px;
+}
+.ftree-toolbar {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  margin-bottom: 10px;
+}
+.ftree-wrap {
+  border: 1px solid var(--border-strong); border-radius: 12px;
+  background: var(--surface-inset);
+  max-height: 52vh; overflow: auto;
+}
+.ftree-table { width: 100%; min-width: 680px; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+.ftree-table thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--surface-strong); color: var(--text);
+  font-size: 12px; font-weight: 700; padding: 10px 14px;
+  border-bottom: 1px solid var(--border-strong); text-align: left;
+}
+.ftree-table thead th.col-mod { width: 150px; }
+.ftree-table thead th.col-size { width: 96px; text-align: right; }
+.ftree-row { cursor: pointer; user-select: none; transition: background 0.1s ease; }
+.ftree-row td {
+  padding: 7px 14px; border-bottom: 1px solid var(--divider);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ftree-row:last-child td { border-bottom: none; }
+.ftree-row:hover td { background: var(--row-hover); }
+.ftree-row.selected td { background: var(--indigo-soft); color: var(--text); }
+.ftree-name {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+}
+.ftree-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ftree-chev {
+  width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center;
+  color: var(--text-3); flex-shrink: 0; transition: transform 0.14s ease;
+}
+.ftree-chev.open { transform: rotate(90deg); }
+.ftree-ico { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.ftree-ico.loc { color: var(--text-2); }
+.ftree-ico.person { color: var(--text); }
+.ftree-ico.folder { color: #F5B041; }
+.ftree-ico.pdf { color: var(--red-fg); }
+.ftree-ico.sheet { color: var(--green-fg); }
+.ftree-cnt { color: var(--text-3); font-weight: 500; margin-left: 2px; }
+.ftree-hint {
+  margin-top: 12px; text-align: center;
+  font-size: 11.5px; color: var(--text-3);
+}
+.ftree-ctx {
+  position: fixed; z-index: 160; min-width: 176px;
+  padding: 5px; border-radius: 12px;
+  background: var(--menu-bg);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-pop);
+  animation: popIn 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ftree-ctx button {
+  width: 100%; padding: 7px 10px; border: none; border-radius: 8px;
+  background: transparent; color: var(--text);
+  font-family: inherit; font-size: 12.5px; font-weight: 500;
+  display: flex; align-items: center; gap: 9px; cursor: pointer; text-align: left;
+}
+.ftree-ctx button:hover { background: var(--accent-soft); color: var(--accent-text); }
 
 @media (max-width: 1180px) {
   .split-main, .split-even { grid-template-columns: 1fr; }
