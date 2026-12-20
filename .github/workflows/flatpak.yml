@@ -1,0 +1,56 @@
+name: Build Flatpak Bundle
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  flatpak:
+    name: Build .flatpak (x86_64)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux WebKitGTK dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libgtk-3-dev \
+            flatpak \
+            flatpak-builder
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Install GNOME 48 Flatpak runtime (ships WebKit2GTK 4.1)
+        run: |
+          flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.gnome.Platform//48 org.gnome.Sdk//48
+
+      - name: Build Flatpak bundle
+        run: |
+          flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-build packaging/flatpak/io.github.apexledger.ApexLedgerPro.bundle.yml
+          flatpak build-bundle flatpak-repo apex-ledger-pro-x86_64.flatpak io.github.apexledger.ApexLedgerPro
+
+      - name: Upload .flatpak bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-ledger-pro-flatpak-x86_64
+          path: apex-ledger-pro-x86_64.flatpak
+          if-no-files-found: error
