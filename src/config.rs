@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub const APP_NAME: &str = "Apex Ledger Pro";
-pub const APP_VERSION: &str = "1.0.0";
+pub const APP_VERSION: &str = "1.2.0";
 pub const APP_SUBTITLE: &str = "Financial Management Node";
 pub const SCHEMA_VERSION: i32 = 8;
 
