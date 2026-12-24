@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Apex Ledger Pro",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "identifier": "io.github.apexledger.ApexLedgerPro",
   "build": {
     "frontendDist": "ui"
@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "Apex Ledger Pro v1.0.0 · Financial Management Node",
+        "title": "Apex Ledger Pro v1.2.0 · Financial Management Node",
         "width": 1280,
         "height": 840,
         "minWidth": 980,
