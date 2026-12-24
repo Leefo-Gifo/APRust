@@ -7,7 +7,7 @@
   <project_license>MIT</project_license>
   <description>
     <p>
-      Apex Ledger Pro v1.0.0 is a pure-Rust offline desktop suite for landlords and property
+      Apex Ledger Pro v1.2.0 is a pure-Rust offline desktop suite for landlords and property
       managers. Manage properties, enforce single active tenancy, split shared campus water
       pump electricity bills fairly by headcount, generate monthly bills with live Excel
       ledgers, reconcile partial and FIFO payments deterministically, and export modern
@@ -23,6 +23,11 @@
     <category>Finance</category>
   </categories>
   <releases>
+    <release version="1.2.0" date="2026-12-24">
+      <description>
+        <p>Added live overpayment / change-return handling inside Record Payment (choose Return Change to Tenant or Adjust to Next Payment as advance credit) with transparent receipt &amp; audit logging.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-20">
       <description>
         <p>First production-ready release: Apple-inspired glassmorphic UI with Auto/Light/Dark appearance, smart full-viewport layouts, Debit/Credit/Balance ledger tracking, ISO A4 Glass Pill + Midnight Slate PDFs, billing years through 2050, past/present-only report month selection, and automated SQLite v8 FIFO reconciliation.</p>
