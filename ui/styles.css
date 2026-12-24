@@ -1,5 +1,5 @@
 /* =============================================================================
-   Apex Ledger Pro v1.0.0 — Apple-Inspired Glassmorphic Design System
+   Apex Ledger Pro v1.2.0 — Apple-Inspired Glassmorphic Design System
    Auto (System) / Light / Dark · GPU-Fast · Zero White Native GTK Dropdowns
    ============================================================================= */
 :root {
@@ -849,6 +849,37 @@ tbody tr:hover td { background: var(--row-hover); }
   display: flex; align-items: center; gap: 9px; cursor: pointer; text-align: left;
 }
 .ftree-ctx button:hover { background: var(--accent-soft); color: var(--accent-text); }
+
+/* Overpayment / Change Return Selector */
+.overpay-box {
+  padding: 12px 14px; border-radius: 12px;
+  background: var(--amber-soft);
+  border: 1px solid rgba(255, 159, 10, 0.34);
+  margin-bottom: 12px;
+}
+.overpay-hdr {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; flex-wrap: wrap;
+  font-size: 12px; font-weight: 700; color: var(--amber-fg);
+  margin-bottom: 8px;
+}
+.overpay-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.overpay-opt {
+  padding: 9px 11px; border-radius: 10px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-strong);
+  color: var(--text); text-align: left;
+  cursor: pointer; font-family: inherit;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.overpay-opt:hover { border-color: var(--accent); }
+.overpay-opt.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.overpay-opt .t { font-size: 12px; font-weight: 700; color: var(--text); }
+.overpay-opt .s { font-size: 11px; color: var(--text-3); margin-top: 2px; line-height: 1.3; }
+@media (max-width: 560px) { .overpay-grid { grid-template-columns: 1fr; } }
 
 @media (max-width: 1180px) {
   .split-main, .split-even { grid-template-columns: 1fr; }
