@@ -1,5 +1,5 @@
 // =============================================================================
-// Apex Ledger Pro v1.0.0 — Apple Glassmorphic Tauri v2 Frontend
+// Apex Ledger Pro v1.2.0 — Apple Glassmorphic Tauri v2 Frontend
 // Auto (System) / Light / Dark · Custom Glass Dropdowns · Zero Native Selects
 // 100% Wired to the Pure-Rust Backend (40 Tauri Commands)
 // =============================================================================
@@ -433,7 +433,7 @@ function renderAuth() {
         <div style="text-align:center;margin-bottom:20px">
           <div class="brand-icon" style="margin:0 auto 12px;width:40px;height:40px;font-size:18px;border-radius:12px">A</div>
           <h1 style="margin:0;font-size:23px;font-weight:700;letter-spacing:-0.025em">${isSu ? 'Create Account' : 'Welcome Back'}</h1>
-          <p class="page-sub">Apex Ledger Pro · v${esc(state.status?.version || '1.0.0')}</p>
+          <p class="page-sub">Apex Ledger Pro · v${esc(state.status?.version || '1.2.0')}</p>
         </div>
 
         <div class="seg-control mb-14" style="grid-template-columns:1fr 1fr;padding:4px">
@@ -765,7 +765,7 @@ function renderOwner() {
               <div class="a4-mark">A</div>
               <div style="min-width:0">
                 <div style="font-size:13.5px;font-weight:700;color:#0F172A">Apex Ledger <span style="color:#1E293B">Pro</span></div>
-                <div style="font-size:10px;color:#64748B">Property Accounts | v${esc(state.status?.version || '1.0.0')}</div>
+                <div style="font-size:10px;color:#64748B">Property Accounts | v${esc(state.status?.version || '1.2.0')}</div>
               </div>
             </div>
             <div style="text-align:right;flex-shrink:0">
@@ -1691,43 +1691,111 @@ async function refreshAfterBillMutation() {
   }
 }
 
+function getPaymentDueTarget() {
+  const bills = state.recData?.bills || [];
+  if (state.pm?.linked_bill_id) {
+    const b = bills.find((x) => String(x.id) === String(state.pm.linked_bill_id));
+    return Math.max(0, Number(b?.balance_remaining || 0));
+  }
+  return Math.max(0, Number(state.recData?.balance || 0));
+}
+function setOverpayMode(mode) {
+  state.pm.overpay_mode = mode;
+  document.getElementById('op-opt-adjust')?.classList.toggle('active', mode === 'adjust');
+  document.getElementById('op-opt-return')?.classList.toggle('active', mode === 'return');
+  updatePaymentOverpay();
+}
+function updatePaymentOverpay() {
+  if (state.pm?.is_advance) return;
+  const amtEl = document.getElementById('pm-amt');
+  const box = document.getElementById('pm-overpay-box');
+  if (!amtEl || !box) return;
+  const tendered = parseFloat(amtEl.value) || 0;
+  const due = getPaymentDueTarget();
+  const excess = (due > 0.009 && tendered > due + 0.009) ? (Math.round((tendered - due) * 100) / 100) : 0;
+  if (excess <= 0.009) {
+    box.style.display = 'none';
+    const btn = document.getElementById('pm-submit-btn');
+    if (btn) btn.textContent = 'Record & Receipt';
+    return;
+  }
+  box.style.display = '';
+  const s = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+  s('op-due', fmt(due));
+  s('op-extra', fmt(excess));
+  s('op-adj-sub', `Apply ${fmt(tendered)} · ${fmt(excess)} credit for next bill`);
+  s('op-ret-sub', `Apply ${fmt(due)} · return ${fmt(excess)} change now`);
+  const btn = document.getElementById('pm-submit-btn');
+  if (btn) {
+    btn.textContent = state.pm.overpay_mode === 'return'
+      ? `Apply ${fmt(due)} & Return ${fmt(excess)}`
+      : `Record ${fmt(tendered)} (+${fmt(excess)} Credit)`;
+  }
+}
 function openPaymentModal(isAdvance) {
   const bills = (state.recData?.bills || []).filter((b) => b.balance_remaining > 0.001);
-  state.pm = { method: 'Cash', linked_bill_id: '' };
+  state.pm = { method: 'Cash', linked_bill_id: '', overpay_mode: 'adjust', is_advance: !!isAdvance };
   const billItems = [{ value: '', label: 'Unlinked (FIFO oldest first)' }].concat(bills.map((b) => ({ value: String(b.id), label: `#${b.id} — ${b.billing_month} (${fmt(b.balance_remaining)})` })));
   openModal(isAdvance ? 'Record Advance' : 'Record Payment', `
     <form onsubmit="submitPayment(event, ${isAdvance})">
       <div class="grid-2 mb-12">
-        <div><label class="field-lbl">Amount (₹) *</label><input id="pm-amt" type="number" step="0.01" min="0.01" class="input" required autofocus /></div>
+        <div><label class="field-lbl">Amount Received (₹) *</label><input id="pm-amt" type="number" step="0.01" min="0.01" class="input" oninput="updatePaymentOverpay()" required autofocus /></div>
         <div><label class="field-lbl">Date</label><input id="pm-date" type="date" class="input" value="${todayISO()}" /></div>
       </div>
       <div class="grid-2 mb-12">
         <div><label class="field-lbl">Method</label>${dropdown('pm-method', 'Cash', PAYMENT_METHODS, (v)=>{ state.pm.method=v; }, { block:true, left:true })}</div>
         <div><label class="field-lbl">Reference No</label><input id="pm-ref" class="input" placeholder="UTR / Cheque #" /></div>
       </div>
-      <div class="mb-12"><label class="field-lbl">Link to Bill</label>${dropdown('pm-bill', '', billItems, (v)=>{ state.pm.linked_bill_id=v; }, { block:true, left:true })}</div>
-      <div class="mb-14"><label class="field-lbl">Notes</label><input id="pm-notes" class="input" /></div>
+      <div class="mb-12"><label class="field-lbl">Link to Bill</label>${dropdown('pm-bill', '', billItems, (v)=>{ state.pm.linked_bill_id=v; updatePaymentOverpay(); }, { block:true, left:true })}</div>
+      ${isAdvance ? '' : `
+        <div id="pm-overpay-box" class="overpay-box" style="display:none">
+          <div class="overpay-hdr">
+            <span>Extra Amount Paid: <span id="op-extra">₹0.00</span></span>
+            <span style="font-weight:500;color:var(--text-2)">Due: <span id="op-due">₹0.00</span></span>
+          </div>
+          <div class="overpay-grid">
+            <button type="button" id="op-opt-adjust" class="overpay-opt active" onclick="setOverpayMode('adjust')">
+              <div class="t">Adjust to Next Payment</div>
+              <div class="s" id="op-adj-sub">Keep extra as advance credit</div>
+            </button>
+            <button type="button" id="op-opt-return" class="overpay-opt" onclick="setOverpayMode('return')">
+              <div class="t">Return Change to Tenant</div>
+              <div class="s" id="op-ret-sub">Return extra cash &amp; clear bill to ₹0</div>
+            </button>
+          </div>
+        </div>`}
+      <div class="mb-14"><label class="field-lbl">Notes</label><input id="pm-notes" class="input" placeholder="Optional note (change/refund details are logged automatically)" /></div>
       <div class="row" style="justify-content:flex-end">
         <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
-        <button type="submit" class="btn btn-primary">Record &amp; Receipt</button>
+        <button type="submit" id="pm-submit-btn" class="btn btn-primary">Record &amp; Receipt</button>
       </div>
-    </form>`, { icon: 'dollar', sm: true });
+    </form>`, { icon: 'dollar' });
 }
 async function submitPayment(e, isAdvance) {
   e.preventDefault();
+  const mode = isAdvance ? 'adjust' : (state.pm.overpay_mode || 'adjust');
+  const tendered = parseFloat(document.getElementById('pm-amt').value) || 0;
+  const due = isAdvance ? 0 : getPaymentDueTarget();
+  const returned = (!isAdvance && mode === 'return' && due > 0.009 && tendered > due + 0.009);
   try {
     await invoke('record_payment', {
       input: {
         user_id: state.user.id, tenant_id: state.recTenantId, is_advance: isAdvance,
-        amount: parseFloat(document.getElementById('pm-amt').value)||0,
+        amount: tendered,
         date: document.getElementById('pm-date').value,
         method: state.pm.method || 'Cash',
         reference: document.getElementById('pm-ref').value.trim(),
         linked_bill_id: state.pm.linked_bill_id ? parseInt(state.pm.linked_bill_id, 10) : null,
         notes: document.getElementById('pm-notes').value.trim(),
+        overpay_mode: mode,
       }
     });
-    closeModal(); toast(isAdvance ? 'Advance recorded & receipt generated' : 'Payment recorded & receipt generated');
+    closeModal();
+    toast(
+      isAdvance ? 'Advance recorded & receipt generated'
+        : returned ? `Payment recorded (${fmt(tendered - due)} change returned)`
+        : 'Payment recorded & receipt generated'
+    );
     await loadPageData('records'); renderView();
   } catch (err) { toast(String(err), 'var(--red)'); }
 }
@@ -2346,7 +2414,7 @@ function renderRoot() {
           <div class="brand-icon">A</div>
           <div>
             <div class="brand-name">Apex Ledger</div>
-            <div class="brand-sub">Portfolio Suite · v${esc(state.status?.version || '1.0.0')}</div>
+            <div class="brand-sub">Portfolio Suite · v${esc(state.status?.version || '1.2.0')}</div>
           </div>
         </div>
         <div class="nav-label">Workspace</div>
