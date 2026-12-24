@@ -134,6 +134,8 @@ pub struct PaymentInput {
     pub reference: String,
     pub linked_bill_id: Option<i64>,
     pub notes: String,
+    #[serde(default)]
+    pub overpay_mode: String,
 }
 
 #[derive(Deserialize)]
@@ -755,7 +757,56 @@ pub fn record_payment(input: PaymentInput) -> Result<i64, String> {
     }
     let info = get_tenant_by_id(input.tenant_id).ok_or_else(|| "Tenant not found.".to_string())?;
     let ttype = if input.is_advance { "advance" } else { "payment" };
-    let desc = if input.is_advance { "Advance payment" } else { "Payment received" };
+    let tendered = round2(input.amount);
+    let overpay_mode = input.overpay_mode.trim().to_lowercase();
+    let due_ref = if !input.is_advance {
+        if let Some(bid) = input.linked_bill_id {
+            fetch_bill_by_id(bid).map(|b| b.balance_remaining.max(0.0)).unwrap_or(0.0)
+        } else {
+            get_tenant_balance(info.id).max(0.0)
+        }
+    } else {
+        0.0
+    };
+    let excess = if !input.is_advance && due_ref > 0.009 && tendered > due_ref + 0.009 {
+        round2(tendered - due_ref)
+    } else {
+        0.0
+    };
+    let (applied_amount, desc, final_notes, change_returned) = if excess > 0.009 && overpay_mode == "return" {
+        let net = round2(due_ref);
+        let d = format!(
+            "Payment received (Tendered {}, change returned {})",
+            fmt_money(tendered),
+            fmt_money(excess)
+        );
+        let extra = format!(
+            "Received {}, returned {} change to tenant",
+            fmt_money(tendered),
+            fmt_money(excess)
+        );
+        let n = if input.notes.trim().is_empty() {
+            extra
+        } else {
+            format!("{} | {}", input.notes.trim(), extra)
+        };
+        (net, d, n, excess)
+    } else if excess > 0.009 {
+        let d = if input.is_advance { "Advance payment".to_string() } else { "Payment received".to_string() };
+        let extra = format!(
+            "Overpayment {} carried forward as advance credit",
+            fmt_money(excess)
+        );
+        let n = if input.notes.trim().is_empty() {
+            extra
+        } else {
+            format!("{} | {}", input.notes.trim(), extra)
+        };
+        (tendered, d, n, 0.0)
+    } else {
+        let d = if input.is_advance { "Advance payment".to_string() } else { "Payment received".to_string() };
+        (tendered, d, input.notes.trim().to_string(), 0.0)
+    };
 
     let conn = open_conn().map_err(|e| e.to_string())?;
     conn.execute(
@@ -765,8 +816,8 @@ pub fn record_payment(input: PaymentInput) -> Result<i64, String> {
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         params![
             input.user_id, info.id, info.property_id, input.date.trim(),
-            ttype, desc, round2(input.amount), input.method, input.reference.trim(),
-            input.linked_bill_id, input.notes.trim()
+            ttype, desc, applied_amount, input.method, input.reference.trim(),
+            input.linked_bill_id, final_notes
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -811,11 +862,11 @@ pub fn record_payment(input: PaymentInput) -> Result<i64, String> {
         property_name: info.property_name.clone(),
         tenant_name: info.name.clone(),
         tenant_uid: info.tenant_uid.clone(),
-        amount: round2(input.amount),
+        amount: applied_amount,
         paid_date: input.date.clone(),
         payment_method: input.method.clone(),
         reference_no: input.reference.clone(),
-        description: desc.into(),
+        description: if excess > 0.009 { final_notes.clone() } else { desc.clone() },
         balance_after: get_tenant_balance(info.id),
         linked_bill_id: input.linked_bill_id,
         linked_bill_month: linked_month,
@@ -829,7 +880,13 @@ pub fn record_payment(input: PaymentInput) -> Result<i64, String> {
         Some(txn_id),
         if input.is_advance { "record_advance" } else { "record_payment" },
         None,
-        Some(json!({"amount": round2(input.amount), "linked_bill_id": input.linked_bill_id})),
+        Some(json!({
+            "tendered_amount": tendered,
+            "amount_applied": applied_amount,
+            "change_returned": change_returned,
+            "overpay_mode": if excess > 0.009 { overpay_mode } else { String::new() },
+            "linked_bill_id": input.linked_bill_id
+        })),
     );
     Ok(txn_id)
 }
