@@ -1,4 +1,4 @@
-use crate::config::{fmt_pdf_money, round2, APP_VERSION};
+use crate::config::{fmt_date_dmy, fmt_pdf_money, round2, APP_VERSION};
 use crate::db::open_conn;
 use crate::fs_paths::ensure_dir;
 use crate::models::{
@@ -458,7 +458,7 @@ fn draw_dark_total_pill_card(
 fn draw_footer(layer: &PdfLayerReference, regular: &IndirectFontRef, label: &str) {
     let y = 12.5;
     hline(layer, MARGIN_X, PAGE_W - MARGIN_X, y + 5.2, C_SLATE_BORDER, 0.4);
-    let ts = Local::now().format("%d %b %Y | %H:%M");
+    let ts = Local::now().format("%d/%m/%Y | %H:%M");
     draw_text(layer, "Thank you for your timely payment.", 7.5, MARGIN_X, y, regular, C_SLATE);
     let right_txt = if label.is_empty() {
         format!("Apex Ledger Pro v{APP_VERSION}  |  Generated {ts}")
@@ -514,13 +514,13 @@ pub fn generate_bill_pdfs(
             "BILLED TO (TENANT)", &[data.tenant_name.clone(), format!("ID: {}", data.tenant_uid)],
         );
         let mut meta = vec![
-            ("Date", data.bill_date.clone()),
+            ("Date", fmt_date_dmy(&data.bill_date)),
             ("Cycle", data.billing_month.clone()),
             ("Unit", data.property_name.clone()),
         ];
         if is_paid {
             if let Some(pd) = &data.payment_date {
-                if !pd.is_empty() { meta.push(("Paid", pd.clone())); }
+                if !pd.is_empty() { meta.push(("Paid", fmt_date_dmy(pd))); }
             }
         }
         y = draw_meta_pills(&layer, &bold, &regular, y, &meta);
@@ -610,13 +610,13 @@ pub fn generate_bill_pdfs(
             &[data.tenant_name.clone(), format!("UID: {}", data.tenant_uid), format!("{} occupants + {} guest(s)", data.occupants_count, data.guests_count)],
         );
         let mut meta = vec![
-            ("Date", data.bill_date.clone()),
+            ("Date", fmt_date_dmy(&data.bill_date)),
             ("Cycle", data.billing_month.clone()),
             ("Status", if is_paid { "Paid".into() } else { "Open".into() }),
         ];
         if is_paid {
             if let Some(pd) = &data.payment_date {
-                if !pd.is_empty() { meta.push(("Paid", pd.clone())); }
+                if !pd.is_empty() { meta.push(("Paid", fmt_date_dmy(pd))); }
             }
         }
         y = draw_meta_pills(&layer, &bold, &regular, y, &meta);
@@ -778,7 +778,7 @@ pub fn generate_receipt_pdfs(
         y = draw_meta_pills(
             &layer, &bold, &regular, y,
             &[
-                ("Paid", data.paid_date.clone()),
+                ("Paid", fmt_date_dmy(&data.paid_date)),
                 ("Method", method_line.clone()),
                 ("Bill", if linked_label.is_empty() { "General Credit".into() } else { linked_label.clone() }),
             ],
@@ -863,7 +863,7 @@ pub fn generate_final_settlement_pdfs(
         let mut y = draw_glass_header(
             &layer, &bold, &regular,
             if is_owner { "OWNER SETTLEMENT" } else { "FINAL SETTLEMENT" },
-            &format!("EXIT | {}", data.bill_date),
+            &format!("EXIT | {}", fmt_date_dmy(&data.bill_date)),
             badge,
         );
         y = draw_glass_party_cards(
@@ -871,7 +871,7 @@ pub fn generate_final_settlement_pdfs(
             "OWNER & PROPERTY",
             &[data.owner_name.clone(), data.property_name.clone(), if is_owner { format!("Phone: {}", data.owner_phone) } else { String::new() }],
             "VACATING TENANT",
-            &[data.tenant_name.clone(), format!("UID: {}", data.tenant_uid), format!("Exit Date: {}", data.bill_date)],
+            &[data.tenant_name.clone(), format!("UID: {}", data.tenant_uid), format!("Exit Date: {}", fmt_date_dmy(&data.bill_date))],
         );
 
         let rows = [
@@ -929,7 +929,7 @@ pub fn generate_tenant_statement_pdf(
         &[
             ("Tenant", tenant_name.to_string()),
             ("Property", property_name.to_string()),
-            ("Generated", Local::now().format("%d %b %Y").to_string()),
+            ("Generated", Local::now().format("%d/%m/%Y").to_string()),
         ],
     );
 
@@ -968,7 +968,7 @@ pub fn generate_tenant_statement_pdf(
         };
         let row_bg = if i % 2 == 1 { C_WHITE } else { C_CANVAS };
         fill_rect(&layer, MARGIN_X, y - 7.0, CONTENT_W, 7.0, row_bg);
-        draw_text(&layer, &t.txn_date, 7.4, MARGIN_X + 3.0, y - 4.8, &regular, C_INK_SOFT);
+        draw_text(&layer, &fmt_date_dmy(&t.txn_date), 7.4, MARGIN_X + 3.0, y - 4.8, &regular, C_INK_SOFT);
         let type_txt = truncate_to_mm(&t.txn_type.replace('_', " "), 7.3, 23.0, false);
         draw_text(&layer, &type_txt, 7.3, MARGIN_X + 24.0, y - 4.8, &regular, C_INK);
         let desc = truncate_to_mm(&t.description, 7.4, 48.0, false);

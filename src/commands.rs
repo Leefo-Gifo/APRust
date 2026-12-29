@@ -151,6 +151,28 @@ pub struct EditPaymentInput {
 }
 
 #[derive(Deserialize)]
+pub struct CreditRefundInput {
+    pub user_id: i64,
+    pub tenant_id: i64,
+    pub amount: f64,
+    pub date: String,
+    pub method: String,
+    pub reference: String,
+    pub notes: String,
+}
+
+#[derive(Deserialize)]
+pub struct EditCreditRefundInput {
+    pub user_id: i64,
+    pub txn_id: i64,
+    pub amount: f64,
+    pub date: String,
+    pub method: String,
+    pub reference: String,
+    pub notes: String,
+}
+
+#[derive(Deserialize)]
 pub struct EditBillInput {
     pub user_id: i64,
     pub bill_id: i64,
@@ -284,7 +306,7 @@ pub fn list_generated_files(user_id: i64) -> Vec<GeneratedFileEntry> {
                     let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
                     let modified = meta
                         .and_then(|m| m.modified().ok())
-                        .map(|st| chrono::DateTime::<Local>::from(st).format("%Y-%m-%d %H:%M").to_string())
+                        .map(|st| chrono::DateTime::<Local>::from(st).format("%d/%m/%Y %H:%M").to_string())
                         .unwrap_or_default();
                     let rel = p
                         .strip_prefix(root)
@@ -939,6 +961,145 @@ pub fn delete_payment(user_id: i64, txn_id: i64) -> Result<(), String> {
     drop(conn);
     let _ = recompute_tenant_from_transactions(old.tenant_id, true);
     log_edit(user_id, Some(old.tenant_id), Some(txn_id), "delete_payment", Some(json!({"amount": old.amount})), None);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn record_credit_refund(input: CreditRefundInput) -> Result<i64, String> {
+    let amt = round2(input.amount);
+    if amt <= 0.0 {
+        return Err("Enter a valid positive refund amount.".into());
+    }
+    let info = get_tenant_by_id(input.tenant_id).ok_or_else(|| "Tenant not found.".to_string())?;
+    let avail_credit = (-get_tenant_balance(info.id)).max(0.0);
+    if avail_credit <= 0.009 {
+        return Err("This tenant has no advance credit balance to return.".into());
+    }
+    if amt > avail_credit + 0.009 {
+        return Err(format!(
+            "Refund exceeds available credit ({}).",
+            fmt_money(avail_credit)
+        ));
+    }
+    let capped_amt = amt.min(round2(avail_credit));
+    let desc = format!("Credit returned to tenant ({})", fmt_money(capped_amt));
+    let notes = if input.notes.trim().is_empty() {
+        format!("Advance credit {} returned to tenant", fmt_money(capped_amt))
+    } else {
+        input.notes.trim().to_string()
+    };
+
+    let conn = open_conn().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO tenant_transactions
+         (user_id, tenant_id, property_id, txn_date, txn_type, description,
+          amount, payment_method, reference_no, notes)
+         VALUES (?1,?2,?3,?4,'credit_refund',?5,?6,?7,?8,?9)",
+        params![
+            input.user_id,
+            info.id,
+            info.property_id,
+            input.date.trim(),
+            desc,
+            capped_amt,
+            input.method,
+            input.reference.trim(),
+            notes
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    let txn_id = conn.last_insert_rowid();
+    drop(conn);
+
+    // Recompute balances and rebuild Tenant Excel ledger (no receipt PDF generated per v1.3.0 spec)
+    let _ = recompute_tenant_from_transactions(info.id, false);
+    if let Err(e) = rebuild_tenant_ledger(input.user_id, info.id) {
+        log_error(&format!("Excel rebuild after credit refund failed: {e}"));
+    }
+    log_edit(
+        input.user_id,
+        Some(info.id),
+        Some(txn_id),
+        "record_credit_refund",
+        None,
+        Some(json!({"amount": capped_amt, "method": input.method, "reference": input.reference.trim()})),
+    );
+    Ok(txn_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn edit_credit_refund(input: EditCreditRefundInput) -> Result<(), String> {
+    let amt = round2(input.amount);
+    if amt <= 0.0 {
+        return Err("Enter a valid positive refund amount.".into());
+    }
+    let old = fetch_txn_by_id(input.txn_id).ok_or_else(|| "Transaction not found.".to_string())?;
+    let avail_without_old = round2((-get_tenant_balance(old.tenant_id) + old.amount).max(0.0));
+    if amt > avail_without_old + 0.009 {
+        return Err(format!(
+            "Refund exceeds available credit ({}).",
+            fmt_money(avail_without_old)
+        ));
+    }
+    let desc = format!("Credit returned to tenant ({})", fmt_money(amt));
+    let notes = if input.notes.trim().is_empty() {
+        format!("Advance credit {} returned to tenant", fmt_money(amt))
+    } else {
+        input.notes.trim().to_string()
+    };
+
+    let conn = open_conn().map_err(|e| e.to_string())?;
+    conn.execute(
+        "UPDATE tenant_transactions
+         SET amount=?1, txn_date=?2, description=?3, payment_method=?4, reference_no=?5, notes=?6
+         WHERE id=?7",
+        params![
+            amt,
+            input.date.trim(),
+            desc,
+            input.method,
+            input.reference.trim(),
+            notes,
+            input.txn_id
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    drop(conn);
+
+    let _ = recompute_tenant_from_transactions(old.tenant_id, false);
+    if let Err(e) = rebuild_tenant_ledger(input.user_id, old.tenant_id) {
+        log_error(&format!("Excel rebuild after edit credit refund failed: {e}"));
+    }
+    log_edit(
+        input.user_id,
+        Some(old.tenant_id),
+        Some(input.txn_id),
+        "edit_credit_refund",
+        Some(json!({"amount": old.amount})),
+        Some(json!({"amount": amt})),
+    );
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn delete_credit_refund(user_id: i64, txn_id: i64) -> Result<(), String> {
+    let old = fetch_txn_by_id(txn_id).ok_or_else(|| "Transaction not found.".to_string())?;
+    let conn = open_conn().map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM tenant_transactions WHERE id=?1", params![txn_id])
+        .map_err(|e| e.to_string())?;
+    drop(conn);
+    let _ = recompute_tenant_from_transactions(old.tenant_id, false);
+    if let Err(e) = rebuild_tenant_ledger(user_id, old.tenant_id) {
+        log_error(&format!("Excel rebuild after delete credit refund failed: {e}"));
+    }
+    log_edit(
+        user_id,
+        Some(old.tenant_id),
+        Some(txn_id),
+        "delete_credit_refund",
+        Some(json!({"amount": old.amount})),
+        None,
+    );
     Ok(())
 }
 

@@ -846,13 +846,21 @@ pub fn fetch_tenant_totals(tenant_id: i64) -> (f64, f64) {
             |r| r.get::<_, f64>(0),
         )
         .unwrap_or(0.0);
-    let paid = conn
+    let paid_gross = conn
         .query_row(
             "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE tenant_id=?1 AND txn_type IN ('payment','advance')",
             params![tenant_id],
             |r| r.get::<_, f64>(0),
         )
         .unwrap_or(0.0);
+    let credit_refunded = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE tenant_id=?1 AND txn_type='credit_refund'",
+            params![tenant_id],
+            |r| r.get::<_, f64>(0),
+        )
+        .unwrap_or(0.0);
+    let paid = round2((paid_gross - credit_refunded).max(0.0));
     (billed, paid)
 }
 
@@ -1047,14 +1055,21 @@ pub fn get_dashboard_metrics(user_id: i64) -> DashboardMetrics {
         )
         .unwrap_or(0.0),
     );
-    let total_collected = round2(
-        conn.query_row(
+    let total_collected_gross = conn
+        .query_row(
             "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE user_id=?1 AND txn_type IN ('payment','advance')",
             params![user_id],
             |r| r.get::<_, f64>(0),
         )
-        .unwrap_or(0.0),
-    );
+        .unwrap_or(0.0);
+    let total_credit_refunded = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE user_id=?1 AND txn_type='credit_refund'",
+            params![user_id],
+            |r| r.get::<_, f64>(0),
+        )
+        .unwrap_or(0.0);
+    let total_collected = round2((total_collected_gross - total_credit_refunded).max(0.0));
     let deposits_held = conn
         .query_row(
             "SELECT COALESCE(SUM(security_deposit),0) FROM tenants WHERE user_id=?1 AND is_active=1",

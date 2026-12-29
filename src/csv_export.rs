@@ -1,3 +1,4 @@
+use crate::config::fmt_date_dmy;
 use crate::db::open_conn;
 use crate::fs_paths::ensure_dir;
 use rusqlite::params;
@@ -52,7 +53,7 @@ pub fn export_transactions_csv(user_id: i64, output_path: &Path) -> Result<usize
 
     for row in iter.flatten() {
         wtr.write_record([
-            row.0,
+            fmt_date_dmy(&row.0),
             row.1,
             row.2,
             row.3,

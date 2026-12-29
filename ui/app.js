@@ -1,5 +1,5 @@
 // =============================================================================
-// Apex Ledger Pro v1.2.0 — Apple Glassmorphic Tauri v2 Frontend
+// Apex Ledger Pro v1.3.0 — Apple Glassmorphic Tauri v2 Frontend
 // Auto (System) / Light / Dark · Custom Glass Dropdowns · Zero Native Selects
 // 100% Wired to the Pure-Rust Backend (40 Tauri Commands)
 // =============================================================================
@@ -21,7 +21,7 @@ const ADJ_TYPES = [
   { value: 'deposit_adjust', label: 'Deposit Adjust (− Due)' },
   { value: 'deposit_refund', label: 'Deposit Refund (no balance effect)' },
 ];
-const DEBIT_TYPES = new Set(['bill', 'damage_charge', 'other_debit']);
+const DEBIT_TYPES = new Set(['bill', 'damage_charge', 'other_debit', 'credit_refund']);
 const CREDIT_TYPES = new Set(['payment', 'advance', 'other_credit', 'deposit_adjust']);
 
 const ICONS = {
@@ -49,6 +49,8 @@ const ICONS = {
   refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   play: '<polygon points="6 4 20 12 6 20 6 4"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+  refund: '<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>',
 };
 const ic = (k, s = 15) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k] || ''}</svg>`;
 
@@ -59,6 +61,88 @@ const todayISO = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 };
+// Display any YYYY-MM-DD (or YYYY-MM-DD HH:MM) as unambiguous DD/MM/YYYY
+const fmtDate = (s) => {
+  const t = String(s ?? '').trim();
+  if (!t) return '';
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})(.*)$/);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}${m[4]}`;
+  return t;
+};
+// Parse DD/MM/YYYY (or YYYY-MM-DD) back to ISO YYYY-MM-DD for SQLite storage & sorting
+const dmyToISO = (s) => {
+  const t = String(s ?? '').trim();
+  if (!t) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  const m = t.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (!m) return t;
+  const dd = m[1].padStart(2, '0');
+  const mm = m[2].padStart(2, '0');
+  const yyyy = m[3];
+  return `${yyyy}-${mm}-${dd}`;
+};
+const isValidDMY = (s) => {
+  const t = String(s ?? '').trim();
+  const m = t.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) return false;
+  const d = parseInt(m[1], 10), mo = parseInt(m[2], 10), y = parseInt(m[3], 10);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 1900 || y > 2100) return false;
+  const dt = new Date(y, mo - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d;
+};
+function formatDMYTyping(el) {
+  const raw = el.value.replace(/\D/g, '').slice(0, 8);
+  let out = raw;
+  if (raw.length > 4) out = `${raw.slice(0,2)}/${raw.slice(2,4)}/${raw.slice(4)}`;
+  else if (raw.length > 2) out = `${raw.slice(0,2)}/${raw.slice(2)}`;
+  el.value = out;
+}
+function onDateTextInput(el, stateKey) {
+  formatDMYTyping(el);
+  if (isValidDMY(el.value)) {
+    const iso = dmyToISO(el.value);
+    const proxy = document.getElementById(el.id + '-native');
+    if (proxy) proxy.value = iso;
+    if (stateKey === 'water') state.waterForm.reading_date = iso;
+    else if (stateKey === 'bill') state.billForm.bill_date = iso;
+  }
+}
+function openDateProxy(id) {
+  const proxy = document.getElementById(id + '-native');
+  if (!proxy) return;
+  if (typeof proxy.showPicker === 'function') {
+    try { proxy.showPicker(); return; } catch (_) {}
+  }
+  proxy.focus();
+  proxy.click();
+}
+function onDateProxyChange(id, stateKey) {
+  const proxy = document.getElementById(id + '-native');
+  const txt = document.getElementById(id);
+  if (!proxy || !txt || !proxy.value) return;
+  txt.value = fmtDate(proxy.value);
+  if (stateKey === 'water') state.waterForm.reading_date = proxy.value;
+  else if (stateKey === 'bill') state.billForm.bill_date = proxy.value;
+}
+function dateInputHtml(id, isoValue, stateKey = '') {
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(String(isoValue || '')) ? isoValue : dmyToISO(isoValue) || todayISO();
+  const dmy = fmtDate(iso);
+  return `
+    <div class="date-wrap">
+      <input id="${esc(id)}" type="text" inputmode="numeric" maxlength="10" class="input" placeholder="DD/MM/YYYY" value="${esc(dmy)}" oninput="onDateTextInput(this, '${esc(stateKey)}')" />
+      <input id="${esc(id)}-native" type="date" class="date-native-proxy" tabindex="-1" value="${esc(iso)}" onchange="onDateProxyChange('${esc(id)}', '${esc(stateKey)}')" />
+      <button type="button" class="date-pick-btn" title="Pick date" onclick="openDateProxy('${esc(id)}')">${ic('calendar', 14)}</button>
+    </div>`;
+}
+function readDateISO(id, fallback = '') {
+  const el = document.getElementById(id);
+  const val = (el?.value || '').trim();
+  if (!val) return fallback || todayISO();
+  if (isValidDMY(val)) return dmyToISO(val);
+  const iso = dmyToISO(val);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  throw new Error('Please enter a valid date in DD/MM/YYYY format.');
+}
 const currentMonthStr = () => {
   const d = new Date();
   return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
@@ -247,7 +331,7 @@ const state = {
   reportMonth: currentMonthStr(),
   reportTenantId: null,
   // Modal form temp values (for custom dropdowns inside modals)
-  pf: {}, tf: {}, pm: {}, epm: {}, adj: {},
+  pf: {}, tf: {}, pm: {}, epm: {}, adj: {}, cr: {}, ecr: {},
   modalBill: null,
 };
 
@@ -433,7 +517,7 @@ function renderAuth() {
         <div style="text-align:center;margin-bottom:20px">
           <div class="brand-icon" style="margin:0 auto 12px;width:40px;height:40px;font-size:18px;border-radius:12px">A</div>
           <h1 style="margin:0;font-size:23px;font-weight:700;letter-spacing:-0.025em">${isSu ? 'Create Account' : 'Welcome Back'}</h1>
-          <p class="page-sub">Apex Ledger Pro · v${esc(state.status?.version || '1.2.0')}</p>
+          <p class="page-sub">Apex Ledger Pro · v${esc(state.status?.version || '1.3.0')}</p>
         </div>
 
         <div class="seg-control mb-14" style="grid-template-columns:1fr 1fr;padding:4px">
@@ -765,7 +849,7 @@ function renderOwner() {
               <div class="a4-mark">A</div>
               <div style="min-width:0">
                 <div style="font-size:13.5px;font-weight:700;color:#0F172A">Apex Ledger <span style="color:#1E293B">Pro</span></div>
-                <div style="font-size:10px;color:#64748B">Property Accounts | v${esc(state.status?.version || '1.2.0')}</div>
+                <div style="font-size:10px;color:#64748B">Property Accounts | v${esc(state.status?.version || '1.3.0')}</div>
               </div>
             </div>
             <div style="text-align:right;flex-shrink:0">
@@ -1068,7 +1152,7 @@ function renderTenants() {
             <div class="metric-chip"><span class="k">Monthly Rent</span><span class="v" style="color:var(--green-fg)">${fmt(t.monthly_rent)}</span></div>
             <div class="metric-chip"><span class="k">Deposit</span><span class="v" style="color:var(--violet-fg)">${fmt(t.security_deposit)}</span></div>
             <div class="metric-chip"><span class="k">Occupants</span><span class="v">${t.occupants_count} p</span></div>
-            <div class="metric-chip"><span class="k">Entry</span><span class="v">${esc(t.entry_date || '—')}</span></div>
+            <div class="metric-chip"><span class="k">Entry</span><span class="v">${esc(fmtDate(t.entry_date) || '—')}</span></div>
           </div>
         </div>`).join('')}
     </div>
@@ -1087,7 +1171,7 @@ function renderTenants() {
                 <td style="color:var(--text-3);font-variant-numeric:tabular-nums">${esc(t.tenant_uid)}</td>
                 <td style="font-weight:600">${esc(t.name)}</td>
                 <td>${esc(t.property_name)}</td>
-                <td style="color:var(--text-2)">${esc(t.entry_date || '—')}</td>
+                <td style="color:var(--text-2)">${esc(fmtDate(t.entry_date) || '—')}</td>
                 <td class="num">${t.occupants_count}</td>
                 <td class="num" style="color:var(--violet-fg)">${fmt(t.security_deposit)}</td>
                 <td class="num" style="font-weight:700;color:var(--green-fg)">${fmt(t.monthly_rent)}</td>
@@ -1130,7 +1214,7 @@ function openTenantModal(id) {
         <div><label class="field-lbl">Security Deposit (₹)</label><input id="tf-dep" type="number" step="0.01" class="input" value="${tf.security_deposit}" /></div>
       </div>
       <div class="grid-2 mb-14">
-        <div><label class="field-lbl">Entry Date</label><input id="tf-date" type="date" class="input" value="${esc(tf.entry_date)}" /></div>
+        <div><label class="field-lbl">Entry Date (DD/MM/YYYY)</label>${dateInputHtml('tf-date', tf.entry_date)}</div>
         <div><label class="field-lbl">Occupants</label><input id="tf-occ" type="number" min="1" class="input" value="${tf.occupants_count || 1}" /></div>
       </div>
       <div class="row" style="justify-content:flex-end">
@@ -1141,6 +1225,8 @@ function openTenantModal(id) {
 }
 async function submitTenant(e, isEdit) {
   e.preventDefault();
+  let entryDate;
+  try { entryDate = readDateISO('tf-date'); } catch (err) { return toast(err.message, 'var(--red)'); }
   const prop = state.properties.find((p) => p.id === state.tf.property_id) || {};
   const tenant = {
     id: state.tf.id, user_id: state.user.id, property_id: state.tf.property_id,
@@ -1150,7 +1236,7 @@ async function submitTenant(e, isEdit) {
     permanent_address: document.getElementById('tf-addr').value.trim(),
     security_deposit: parseFloat(document.getElementById('tf-dep').value) || 0,
     monthly_rent: parseFloat(document.getElementById('tf-rent').value) || 0,
-    entry_date: document.getElementById('tf-date').value || todayISO(),
+    entry_date: entryDate,
     exit_date: state.tf.exit_date || null,
     occupants_count: parseInt(document.getElementById('tf-occ').value, 10) || 1,
     is_active: isEdit ? !!state.tf.is_active : true,
@@ -1181,7 +1267,7 @@ function openTenantDetail(id) {
       <div><div class="field-lbl">Phone</div>${esc(t.phone || '—')}</div>
       <div><div class="field-lbl">Rent</div><span style="color:var(--green-fg);font-weight:700">${fmt(t.monthly_rent)}</span></div>
       <div><div class="field-lbl">Deposit</div>${fmt(t.security_deposit)}</div>
-      <div><div class="field-lbl">Entry Date</div>${esc(t.entry_date)}</div>
+      <div><div class="field-lbl">Entry Date</div>${esc(fmtDate(t.entry_date))}</div>
       <div><div class="field-lbl">Occupants</div>${t.occupants_count}</div>
     </div>`, { icon: 'tenants', sm: true });
 }
@@ -1313,7 +1399,7 @@ function renderWater() {
 
       <div class="card card-pad fill-card fade-up" style="--d:160ms">
         <div class="sec-hdr">Meter Readings</div>
-        <div class="mb-12"><label class="field-lbl">Reading Date</label><input type="date" class="input" value="${esc(f.reading_date)}" oninput="state.waterForm.reading_date=this.value" /></div>
+        <div class="mb-12"><label class="field-lbl">Reading Date (DD/MM/YYYY)</label>${dateInputHtml('w-date', f.reading_date, 'water')}</div>
         <div class="grid-2 mb-12">
           <div><label class="field-lbl">Previous Reading</label><input type="number" step="0.01" class="input" value="${f.prev_reading}" oninput="state.waterForm.prev_reading=parseFloat(this.value)||0;updateWaterNums()" /></div>
           <div><label class="field-lbl">Present Reading</label><input type="number" step="0.01" class="input" value="${f.pres_reading}" oninput="state.waterForm.pres_reading=parseFloat(this.value)||0;updateWaterNums()" /></div>
@@ -1422,7 +1508,7 @@ function renderBilling() {
         <div class="card card-pad fill-card fade-up" style="--d:60ms">
           <div class="sec-hdr">Rent &amp; Electricity Sub-Meter</div>
           <div class="grid-3 mb-14">
-            <div><label class="field-lbl">Bill Date</label><input type="date" class="input" value="${esc(f.bill_date)}" oninput="state.billForm.bill_date=this.value" /></div>
+            <div><label class="field-lbl">Bill Date (DD/MM/YYYY)</label>${dateInputHtml('b-date', f.bill_date, 'bill')}</div>
             <div><label class="field-lbl">Base Rent (₹)</label><input type="number" step="0.01" class="input" value="${f.base_rent}" oninput="state.billForm.base_rent=parseFloat(this.value)||0;updateBillNums()" /></div>
             <div><label class="field-lbl">Previous Due</label><input class="input" value="${fmt(c.prevDue)}" disabled /></div>
           </div>
@@ -1542,6 +1628,7 @@ function renderRecords() {
           <div class="row">
             <button type="button" class="btn btn-tint-green btn-sm" onclick="openPaymentModal(false)">${ic('plus',13)} Payment</button>
             <button type="button" class="btn btn-tint-indigo btn-sm" onclick="openPaymentModal(true)">Advance</button>
+            ${d.balance < -0.009 ? `<button type="button" class="btn btn-tint-amber btn-sm" onclick="openCreditRefundModal()">${ic('refund',13)} Return Credit (${fmt(-d.balance)})</button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" onclick="openAdjustmentModal()">Adjustment</button>
             ${d.tenant.is_active ? `<button type="button" class="btn btn-tint-red btn-sm" onclick="openSettleWizard(1)">${ic('logout',13)} Settle &amp; Exit</button>` : ''}
           </div>
@@ -1556,7 +1643,7 @@ function renderRecords() {
                   <tr>
                     <td style="color:var(--text-3)">#${b.id}</td>
                     <td style="font-weight:600">${esc(b.billing_month)}</td>
-                    <td>${esc(b.bill_date)}</td>
+                    <td>${esc(fmtDate(b.bill_date))}</td>
                     <td class="num">${fmt(b.total_payable)}</td>
                     <td class="num" style="color:var(--green-fg)">${fmt(b.amount_paid)}</td>
                     <td class="num" style="font-weight:600;color:${b.balance_remaining>0.01?'var(--red-fg)':'var(--green-fg)'}">${fmt(b.balance_remaining)}</td>
@@ -1590,8 +1677,8 @@ function renderRecords() {
                     return `
                       <tr>
                         <td style="color:var(--text-3)">#${t.id}</td>
-                        <td>${esc(t.txn_date)}</td>
-                        <td><span class="badge ${t.txn_type==='payment'||t.txn_type==='advance'?'b-green':t.txn_type==='bill'?'b-gray':'b-amber'}">${esc(t.txn_type.replace(/_/g,' '))}</span></td>
+                        <td>${esc(fmtDate(t.txn_date))}</td>
+                        <td><span class="badge ${t.txn_type==='payment'||t.txn_type==='advance'?'b-green':t.txn_type==='bill'?'b-gray':t.txn_type==='credit_refund'?'b-blue':'b-amber'}">${esc(t.txn_type.replace(/_/g,' '))}</span></td>
                         <td>${esc(t.description)}</td>
                         <td style="color:var(--text-2)">${esc(t.payment_method || '—')}</td>
                         <td class="num" style="color:${dr>0?'var(--red-fg)':'var(--text-3)'};font-weight:${dr>0?600:400}">${dr > 0 ? fmt(dr) : '—'}</td>
@@ -1601,6 +1688,9 @@ function renderRecords() {
                           ${(t.txn_type==='payment'||t.txn_type==='advance') ? `
                             <button type="button" class="ico-act" title="Edit" onclick="openEditPaymentById(${t.id})">${ic('edit',12)}</button>
                             <button type="button" class="ico-act red" title="Delete" onclick="confirmDeleteTxn(${t.id})">${ic('trash',12)}</button>
+                          ` : t.txn_type==='credit_refund' ? `
+                            <button type="button" class="ico-act" title="Edit Refund" onclick="openEditCreditRefundById(${t.id})">${ic('edit',12)}</button>
+                            <button type="button" class="ico-act red" title="Delete Refund" onclick="confirmDeleteCreditRefund(${t.id})">${ic('trash',12)}</button>
                           ` : '<span style="color:var(--text-3)">—</span>'}
                         </td>
                       </tr>`;
@@ -1638,7 +1728,7 @@ function showBillDetailModal(b, meta = null) {
       <div class="bs-row"><span class="k">Tenant</span><span class="v">${esc(tenantDisplay)}</span></div>
       <div class="bs-row"><span class="k">Property</span><span class="v">${esc(pName)}</span></div>
       <div class="bs-row"><span class="k">Billing Cycle</span><span class="v">${esc(b.billing_month)}</span></div>
-      <div class="bs-row"><span class="k">Bill Date</span><span class="v">${esc(b.bill_date)}</span></div>
+      <div class="bs-row"><span class="k">Bill Date</span><span class="v">${esc(fmtDate(b.bill_date))}</span></div>
       <div class="bs-row"><span class="k">Status</span><span class="v"><span class="badge ${alreadyClosed?'b-green':b.amount_paid>0?'b-amber':'b-red'}">${esc(statusLabel)}</span></span></div>
     </div>
 
@@ -1740,7 +1830,7 @@ function openPaymentModal(isAdvance) {
     <form onsubmit="submitPayment(event, ${isAdvance})">
       <div class="grid-2 mb-12">
         <div><label class="field-lbl">Amount Received (₹) *</label><input id="pm-amt" type="number" step="0.01" min="0.01" class="input" oninput="updatePaymentOverpay()" required autofocus /></div>
-        <div><label class="field-lbl">Date</label><input id="pm-date" type="date" class="input" value="${todayISO()}" /></div>
+        <div><label class="field-lbl">Date (DD/MM/YYYY)</label>${dateInputHtml('pm-date', todayISO())}</div>
       </div>
       <div class="grid-2 mb-12">
         <div><label class="field-lbl">Method</label>${dropdown('pm-method', 'Cash', PAYMENT_METHODS, (v)=>{ state.pm.method=v; }, { block:true, left:true })}</div>
@@ -1778,11 +1868,12 @@ async function submitPayment(e, isAdvance) {
   const due = isAdvance ? 0 : getPaymentDueTarget();
   const returned = (!isAdvance && mode === 'return' && due > 0.009 && tendered > due + 0.009);
   try {
+    const pDate = readDateISO('pm-date');
     await invoke('record_payment', {
       input: {
         user_id: state.user.id, tenant_id: state.recTenantId, is_advance: isAdvance,
         amount: tendered,
-        date: document.getElementById('pm-date').value,
+        date: pDate,
         method: state.pm.method || 'Cash',
         reference: document.getElementById('pm-ref').value.trim(),
         linked_bill_id: state.pm.linked_bill_id ? parseInt(state.pm.linked_bill_id, 10) : null,
@@ -1808,7 +1899,7 @@ function openEditPaymentModal(t) {
     <form onsubmit="submitEditPayment(event, ${t.id})">
       <div class="grid-2 mb-12">
         <div><label class="field-lbl">Amount (₹)</label><input id="epm-amt" type="number" step="0.01" class="input" value="${t.amount}" required /></div>
-        <div><label class="field-lbl">Date</label><input id="epm-date" type="date" class="input" value="${esc(t.txn_date)}" /></div>
+        <div><label class="field-lbl">Date (DD/MM/YYYY)</label>${dateInputHtml('epm-date', t.txn_date)}</div>
       </div>
       <div class="grid-2 mb-12">
         <div><label class="field-lbl">Method</label>${dropdown('epm-method', state.epm.method, PAYMENT_METHODS, (v)=>{ state.epm.method=v; }, { block:true, left:true })}</div>
@@ -1825,11 +1916,12 @@ function openEditPaymentModal(t) {
 async function submitEditPayment(e, txnId) {
   e.preventDefault();
   try {
+    const pDate = readDateISO('epm-date');
     await invoke('edit_payment', {
       input: {
         user_id: state.user.id, txn_id: txnId,
         amount: parseFloat(document.getElementById('epm-amt').value)||0,
-        date: document.getElementById('epm-date').value,
+        date: pDate,
         method: state.epm.method || 'Cash',
         reference: document.getElementById('epm-ref').value.trim(),
         linked_bill_id: state.epm.linked_bill_id ? parseInt(state.epm.linked_bill_id, 10) : null,
@@ -1846,7 +1938,7 @@ function openEditBillModal(b) {
     <form onsubmit="submitEditBill(event, ${b.id})">
       <div class="grid-3 mb-12">
         <div><label class="field-lbl">Month</label><input id="eb-month" class="input" value="${esc(b.billing_month)}" /></div>
-        <div><label class="field-lbl">Date</label><input id="eb-date" type="date" class="input" value="${esc(b.bill_date)}" /></div>
+        <div><label class="field-lbl">Date (DD/MM/YYYY)</label>${dateInputHtml('eb-date', b.bill_date)}</div>
         <div><label class="field-lbl">Base Rent</label><input id="eb-rent" type="number" step="0.01" class="input" value="${b.base_rent}" /></div>
       </div>
       <div class="grid-3 mb-12">
@@ -1882,7 +1974,7 @@ async function submitEditBill(e, bid) {
       input: {
         user_id: state.user.id, bill_id: bid,
         billing_month: document.getElementById('eb-month').value.trim(),
-        bill_date: document.getElementById('eb-date').value,
+        bill_date: readDateISO('eb-date'),
         base_rent: parseFloat(document.getElementById('eb-rent').value)||0,
         elec_prev: parseFloat(document.getElementById('eb-ep').value)||0,
         elec_pres: parseFloat(document.getElementById('eb-er').value)||0,
@@ -1941,7 +2033,7 @@ function openAdjustmentModal() {
       <div class="mb-12"><label class="field-lbl">Adjustment Type</label>${dropdown('adj-type', 'other_debit', ADJ_TYPES, (v)=>{ state.adj.txn_type=v; }, { block:true, left:true })}</div>
       <div class="grid-2 mb-12">
         <div><label class="field-lbl">Amount (₹)</label><input id="adj-amt" type="number" step="0.01" min="0.01" class="input" required /></div>
-        <div><label class="field-lbl">Date</label><input id="adj-date" type="date" class="input" value="${todayISO()}" /></div>
+        <div><label class="field-lbl">Date (DD/MM/YYYY)</label>${dateInputHtml('adj-date', todayISO())}</div>
       </div>
       <div class="mb-12"><label class="field-lbl">Description</label><input id="adj-desc" class="input" required /></div>
       <div class="mb-14"><label class="field-lbl">Notes</label><input id="adj-notes" class="input" /></div>
@@ -1951,15 +2043,116 @@ function openAdjustmentModal() {
       </div>
     </form>`, { icon: 'billing', sm: true });
 }
+function openCreditRefundModal() {
+  const avail = Math.max(0, -(state.recData?.balance || 0));
+  if (avail <= 0.009) return toast('No advance credit balance available to return.', 'var(--amber)');
+  state.cr = { method: 'Cash', max: Math.round(avail * 100) / 100 };
+  openModal('Return Advance Credit to Tenant', `
+    <form onsubmit="submitCreditRefund(event)">
+      <div class="banner banner-amber" style="margin-bottom:12px">
+        <span>Available credit balance: <b>${fmt(avail)}</b>. Original payment history stays intact and Excel ledger updates automatically.</span>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('cr-amt').value='${avail.toFixed(2)}'">Full</button>
+      </div>
+      <div class="grid-2 mb-12">
+        <div><label class="field-lbl">Refund Amount (₹) *</label><input id="cr-amt" type="number" step="0.01" min="0.01" max="${avail.toFixed(2)}" class="input" value="${avail.toFixed(2)}" required autofocus /></div>
+        <div><label class="field-lbl">Return Date (DD/MM/YYYY)</label>${dateInputHtml('cr-date', todayISO())}</div>
+      </div>
+      <div class="grid-2 mb-12">
+        <div><label class="field-lbl">Method</label>${dropdown('cr-method', 'Cash', PAYMENT_METHODS, (v)=>{ state.cr.method=v; }, { block:true, left:true })}</div>
+        <div><label class="field-lbl">Reference No</label><input id="cr-ref" class="input" placeholder="UPI / UTR / Cash note" /></div>
+      </div>
+      <div class="mb-14"><label class="field-lbl">Notes</label><input id="cr-notes" class="input" placeholder="Reason or note (logged in Excel & ledger)" /></div>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">${ic('refund',13)} Return Credit</button>
+      </div>
+    </form>`, { icon: 'refund' });
+}
+async function submitCreditRefund(e) {
+  e.preventDefault();
+  try {
+    const rDate = readDateISO('cr-date');
+    const amt = parseFloat(document.getElementById('cr-amt').value) || 0;
+    await invoke('record_credit_refund', {
+      input: {
+        user_id: state.user.id, tenant_id: state.recTenantId,
+        amount: amt, date: rDate,
+        method: state.cr.method || 'Cash',
+        reference: document.getElementById('cr-ref').value.trim(),
+        notes: document.getElementById('cr-notes').value.trim(),
+      }
+    });
+    closeModal();
+    toast(`Returned ${fmt(amt)} & updated Excel ledger`);
+    await loadPageData('records'); renderView();
+  } catch (err) { toast(String(err), 'var(--red)'); }
+}
+function openEditCreditRefundById(id) {
+  const t = (state.recData?.transactions || []).find((x) => x.id === id);
+  if (!t) return;
+  const maxAvail = Math.round((Math.max(0, -(state.recData?.balance || 0)) + Number(t.amount || 0)) * 100) / 100;
+  state.ecr = { method: t.payment_method || 'Cash' };
+  openModal('Edit Credit Refund', `
+    <form onsubmit="submitEditCreditRefund(event, ${t.id})">
+      <div class="grid-2 mb-12">
+        <div><label class="field-lbl">Refund Amount (₹) *</label><input id="ecr-amt" type="number" step="0.01" min="0.01" max="${maxAvail.toFixed(2)}" class="input" value="${t.amount}" required /></div>
+        <div><label class="field-lbl">Return Date (DD/MM/YYYY)</label>${dateInputHtml('ecr-date', t.txn_date)}</div>
+      </div>
+      <div class="grid-2 mb-12">
+        <div><label class="field-lbl">Method</label>${dropdown('ecr-method', state.ecr.method, PAYMENT_METHODS, (v)=>{ state.ecr.method=v; }, { block:true, left:true })}</div>
+        <div><label class="field-lbl">Reference No</label><input id="ecr-ref" class="input" value="${esc(t.reference_no)}" /></div>
+      </div>
+      <div class="mb-14"><label class="field-lbl">Notes</label><input id="ecr-notes" class="input" value="${esc(t.notes)}" /></div>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save &amp; Update Excel</button>
+      </div>
+    </form>`, { icon: 'edit' });
+}
+async function submitEditCreditRefund(e, txnId) {
+  e.preventDefault();
+  try {
+    const rDate = readDateISO('ecr-date');
+    await invoke('edit_credit_refund', {
+      input: {
+        user_id: state.user.id, txn_id: txnId,
+        amount: parseFloat(document.getElementById('ecr-amt').value) || 0,
+        date: rDate,
+        method: state.ecr.method || 'Cash',
+        reference: document.getElementById('ecr-ref').value.trim(),
+        notes: document.getElementById('ecr-notes').value.trim(),
+      }
+    });
+    closeModal(); toast('Credit refund updated & Excel rebuilt');
+    await loadPageData('records'); renderView();
+  } catch (err) { toast(String(err), 'var(--red)'); }
+}
+function confirmDeleteCreditRefund(tid) {
+  openModal('Delete Credit Refund', `
+    <p class="page-sub mb-14">Delete Credit Refund #${tid}? The returned amount will restore as tenant advance credit and rebuild the Excel ledger.</p>
+    <div class="row" style="justify-content:flex-end">
+      <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+      <button type="button" class="btn btn-danger" onclick="doDeleteCreditRefund(${tid})">Delete Refund</button>
+    </div>`, { icon: 'trash', sm: true });
+}
+async function doDeleteCreditRefund(tid) {
+  try {
+    await invoke('delete_credit_refund', { user_id: state.user.id, txn_id: tid });
+    closeModal(); toast('Credit refund deleted', 'var(--amber)');
+    await loadPageData('records'); renderView();
+  } catch (e) { toast(String(e), 'var(--red)'); }
+}
+
 async function submitAdjustment(e) {
   e.preventDefault();
   try {
+    const aDate = readDateISO('adj-date');
     await invoke('record_adjustment', {
       input: {
         user_id: state.user.id, tenant_id: state.recTenantId,
         txn_type: state.adj.txn_type || 'other_debit',
         amount: parseFloat(document.getElementById('adj-amt').value)||0,
-        date: document.getElementById('adj-date').value,
+        date: aDate,
         description: document.getElementById('adj-desc').value.trim(),
         notes: document.getElementById('adj-notes').value.trim(),
       }
@@ -2414,7 +2607,7 @@ function renderRoot() {
           <div class="brand-icon">A</div>
           <div>
             <div class="brand-name">Apex Ledger</div>
-            <div class="brand-sub">Portfolio Suite · v${esc(state.status?.version || '1.2.0')}</div>
+            <div class="brand-sub">Portfolio Suite · v${esc(state.status?.version || '1.3.0')}</div>
           </div>
         </div>
         <div class="nav-label">Workspace</div>

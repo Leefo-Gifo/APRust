@@ -1,4 +1,4 @@
-use crate::config::{fmt_money, log_error, round2};
+use crate::config::{fmt_date_dmy, fmt_money, log_error, round2};
 use crate::db::open_conn;
 use crate::fs_paths::{ensure_dir, get_master_water_path, get_tenant_dir};
 use crate::models::WaterPartyRow;
@@ -308,6 +308,32 @@ pub fn rebuild_tenant_ledger(user_id: i64, tenant_id: i64) -> Result<Option<Path
         rows
     };
 
+    let credit_refunds: Vec<(String, String, f64, String, String, String)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT txn_date, description, amount, payment_method, reference_no, notes
+                 FROM tenant_transactions
+                 WHERE tenant_id=?1 AND txn_type='credit_refund'
+                 ORDER BY txn_date ASC, id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![tenant_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    r.get::<_, f64>(2)?,
+                    r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                ))
+            })
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect();
+        rows
+    };
+
     let settlement_txns: Vec<(String, String, String, f64, String, String, String)> = {
         let mut stmt = conn
             .prepare(
@@ -394,8 +420,9 @@ pub fn rebuild_tenant_ledger(user_id: i64, tenant_id: i64) -> Result<Option<Path
 
     // 1. Opening Security Deposit Row
     if sec_deposit > 0.0 || !entry_date.is_empty() {
+        let entry_dmy = fmt_date_dmy(&entry_date);
         ws.get_cell_mut((1, row)).set_value("Opening");
-        ws.get_cell_mut((2, row)).set_value(&entry_date);
+        ws.get_cell_mut((2, row)).set_value(&entry_dmy);
         for c in 3..=11 {
             ws.get_cell_mut((c, row)).set_value("—");
         }
@@ -403,11 +430,11 @@ pub fn rebuild_tenant_ledger(user_id: i64, tenant_id: i64) -> Result<Option<Path
         set_money_fmt(ws, 12, row);
         ws.get_cell_mut((13, row)).set_value_number(round2(sec_deposit));
         set_money_fmt(ws, 13, row);
-        ws.get_cell_mut((14, row)).set_value(&entry_date);
+        ws.get_cell_mut((14, row)).set_value(&entry_dmy);
         ws.get_cell_mut((15, row)).set_value_number(0.0);
         set_money_fmt(ws, 15, row);
         let rem = format!("Security Deposit Received at Entry ({})", fmt_money(sec_deposit));
-        let note = format!("Initial security deposit received at lease start ({entry_date})");
+        let note = format!("Initial security deposit received at lease start ({entry_dmy})");
         ws.get_cell_mut((16, row)).set_value(&rem);
         ws.get_cell_mut((17, row)).set_value("Deposit Held");
         ws.get_cell_mut((18, row)).set_value(&note);
@@ -483,7 +510,7 @@ pub fn rebuild_tenant_ledger(user_id: i64, tenant_id: i64) -> Result<Option<Path
         let end_row = row + block_rows - 1;
 
         ws.get_cell_mut((1, start_row)).set_value(&b.b_month);
-        ws.get_cell_mut((2, start_row)).set_value(&b.b_date);
+        ws.get_cell_mut((2, start_row)).set_value(fmt_date_dmy(&b.b_date));
         ws.get_cell_mut((3, start_row)).set_value_number(round2(b.base_rent));
         ws.get_cell_mut((4, start_row)).set_value_number(round2(b.eprev));
         ws.get_cell_mut((5, start_row)).set_value_number(round2(b.epres));
@@ -508,7 +535,7 @@ pub fn rebuild_tenant_ledger(user_id: i64, tenant_id: i64) -> Result<Option<Path
                 running_balance = round2(running_balance - *amt);
                 ws.get_cell_mut((13, r)).set_value_number(round2(*amt));
                 set_money_fmt(ws, 13, r);
-                ws.get_cell_mut((14, r)).set_value(d);
+                ws.get_cell_mut((14, r)).set_value(fmt_date_dmy(d));
                 ws.get_cell_mut((15, r)).set_value_number(round2(running_balance.max(0.0)));
                 set_money_fmt(ws, 15, r);
                 let mut bits = Vec::new();
@@ -691,14 +718,103 @@ pub fn rebuild_tenant_ledger(user_id: i64, tenant_id: i64) -> Result<Option<Path
         }
     }
 
+    // 3b. Credit / Change Returned to Tenant Section
+    if !credit_refunds.is_empty() {
+        row += 1;
+        ws.add_merge_cells(format!("A{row}:S{row}"));
+        ws.get_cell_mut((1, row))
+            .set_value("ADVANCE CREDIT / BALANCE RETURNED TO TENANT");
+        style_cell(
+            ws,
+            1,
+            row,
+            10.0,
+            true,
+            "FFFFFFFF",
+            Some("FFB45309"),
+            border,
+            HorizontalAlignmentValues::Center,
+            VerticalAlignmentValues::Center,
+            false,
+        );
+        ws.get_row_dimension_mut(&row).set_height(26.0);
+        row += 1;
+
+        for (cr_date, cr_desc, cr_amt, cr_method, cr_ref, cr_notes) in &credit_refunds {
+            let cr_dmy = fmt_date_dmy(cr_date);
+            ws.get_cell_mut((1, row)).set_value("Credit Return");
+            ws.get_cell_mut((2, row)).set_value(&cr_dmy);
+            for c in 3..=11u32 {
+                ws.get_cell_mut((c, row)).set_value("—");
+            }
+            ws.get_cell_mut((12, row)).set_value_number(round2(*cr_amt));
+            set_money_fmt(ws, 12, row);
+            ws.get_cell_mut((13, row)).set_value_number(round2(*cr_amt));
+            set_money_fmt(ws, 13, row);
+            ws.get_cell_mut((14, row)).set_value(&cr_dmy);
+            ws.get_cell_mut((15, row)).set_value_number(0.0);
+            set_money_fmt(ws, 15, row);
+            let mut desc = if !cr_desc.is_empty() {
+                cr_desc.clone()
+            } else {
+                format!("Advance credit of {} returned to tenant", fmt_money(*cr_amt))
+            };
+            if !cr_method.is_empty() {
+                desc.push_str(&format!(" via {cr_method}"));
+            }
+            if !cr_ref.is_empty() {
+                desc.push_str(&format!(" (Ref {cr_ref})"));
+            }
+            ws.get_cell_mut((16, row)).set_value(&desc);
+            ws.get_cell_mut((17, row)).set_value("Credit Returned");
+            let note_txt = if cr_notes.trim().is_empty() {
+                format!("Returned {} to tenant on {cr_dmy}", fmt_money(*cr_amt))
+            } else {
+                cr_notes.trim().to_string()
+            };
+            ws.get_cell_mut((18, row)).set_value(&note_txt);
+            ws.get_cell_mut((19, row)).set_value("—");
+            ws.get_row_dimension_mut(&row)
+                .set_height(calc_row_height(&[(&desc, 30.0), (&note_txt, 34.0)], 24.0));
+            for col in 1..=19u32 {
+                let (bold, color) = if col == 17 {
+                    (true, "FFB45309")
+                } else {
+                    (false, "FF0F172A")
+                };
+                let halign = match col {
+                    1 | 2 | 14 | 17 => HorizontalAlignmentValues::Center,
+                    16 | 18 | 19 => HorizontalAlignmentValues::Left,
+                    _ => HorizontalAlignmentValues::Right,
+                };
+                style_cell(
+                    ws,
+                    col,
+                    row,
+                    10.0,
+                    bold,
+                    color,
+                    Some("FFFFFBEB"),
+                    border,
+                    halign,
+                    VerticalAlignmentValues::Center,
+                    matches!(col, 16 | 17 | 18 | 19),
+                );
+            }
+            row += 1;
+        }
+    }
+
     // 4. Exit / Closing Settlement Section
     if !is_active || !settlement_txns.is_empty() || !exit_date.is_empty() {
         row += 1;
         ws.add_merge_cells(format!("A{row}:S{row}"));
-        let label = format!(
-            "TENANT VACATED & LEASE TERMINATED — EXIT DATE: {}",
-            if exit_date.is_empty() { "CLOSED" } else { &exit_date }
-        );
+        let exit_dmy = if exit_date.is_empty() {
+            "CLOSED".to_string()
+        } else {
+            fmt_date_dmy(&exit_date)
+        };
+        let label = format!("TENANT VACATED & LEASE TERMINATED — EXIT DATE: {exit_dmy}");
         ws.get_cell_mut((1, row)).set_value(label);
         style_cell(
             ws,
@@ -717,8 +833,9 @@ pub fn rebuild_tenant_ledger(user_id: i64, tenant_id: i64) -> Result<Option<Path
         row += 1;
 
         for (st_date, st_type, st_desc, st_amt, _st_method, st_ref, st_notes) in &settlement_txns {
+            let st_dmy = fmt_date_dmy(st_date);
             ws.get_cell_mut((1, row)).set_value("Settlement");
-            ws.get_cell_mut((2, row)).set_value(st_date);
+            ws.get_cell_mut((2, row)).set_value(&st_dmy);
             for c in 3..=11u32 {
                 ws.get_cell_mut((c, row)).set_value("—");
             }
@@ -730,7 +847,7 @@ pub fn rebuild_tenant_ledger(user_id: i64, tenant_id: i64) -> Result<Option<Path
                 ws.get_cell_mut((13, row)).set_value_number(0.0);
             }
             set_money_fmt(ws, 13, row);
-            ws.get_cell_mut((14, row)).set_value(st_date);
+            ws.get_cell_mut((14, row)).set_value(&st_dmy);
             ws.get_cell_mut((15, row)).set_value_number(0.0);
             set_money_fmt(ws, 15, row);
             let mut desc = if !st_desc.is_empty() {
@@ -935,7 +1052,7 @@ fn write_water_row(
     bill_note: &str,
 ) {
     ws.get_cell_mut((1, row)).set_value(billing_month);
-    ws.get_cell_mut((2, row)).set_value(reading_date);
+    ws.get_cell_mut((2, row)).set_value(fmt_date_dmy(reading_date));
     ws.get_cell_mut((3, row)).set_value_number(prev_reading);
     ws.get_cell_mut((4, row)).set_value_number(pres_reading);
     ws.get_cell_mut((5, row)).set_formula(format!("D{row}-C{row}"));
@@ -1127,10 +1244,11 @@ pub fn record_tenant_entry_in_water_ledger(
             2
         }
     };
-    let rem = format!("Tenant entered on {entry_date}. Initial family: {family_count}.");
+    let entry_dmy = fmt_date_dmy(entry_date);
+    let rem = format!("Tenant entered on {entry_dmy}. Initial family: {family_count}.");
     let note = "Lease commencement · Water metering starts";
     ws.get_cell_mut((1, r)).set_value("Tenant Entry");
-    ws.get_cell_mut((2, r)).set_value(entry_date);
+    ws.get_cell_mut((2, r)).set_value(&entry_dmy);
     for c in 3..=9u32 {
         ws.get_cell_mut((c, r)).set_value("—");
     }

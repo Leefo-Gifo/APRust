@@ -153,7 +153,15 @@ pub fn recompute_tenant_from_transactions(tenant_id: i64, regen_pdfs: bool) -> R
             |r| r.get(0),
         )
         .unwrap_or(0.0);
-    let mut unlinked_pool = round2(unlinked_sum + excess_linked_pool);
+    let credit_refund_sum: f64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions
+             WHERE tenant_id=?1 AND txn_type='credit_refund'",
+            params![tenant_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0.0);
+    let mut unlinked_pool = round2((unlinked_sum + excess_linked_pool - credit_refund_sum).max(0.0));
     if unlinked_pool > 0.009 {
         let unpaid: Vec<(i64, f64, String)> = {
             let mut stmt = conn

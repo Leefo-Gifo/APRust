@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub const APP_NAME: &str = "Apex Ledger Pro";
-pub const APP_VERSION: &str = "1.2.0";
+pub const APP_VERSION: &str = "1.3.0";
 pub const APP_SUBTITLE: &str = "Financial Management Node";
 pub const SCHEMA_VERSION: i32 = 8;
 
-pub const DEBIT_TYPES: &[&str] = &["bill", "damage_charge", "other_debit"];
+pub const DEBIT_TYPES: &[&str] = &["bill", "damage_charge", "other_debit", "credit_refund"];
 pub const CREDIT_TYPES: &[&str] = &["payment", "advance", "other_credit", "deposit_adjust"];
 
 pub fn is_debit_type(t: &str) -> bool {
@@ -196,6 +196,26 @@ pub fn hash_password(password: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(password.as_bytes());
     hex::encode(hasher.finalize())
+}
+
+pub fn fmt_date_dmy(s: &str) -> String {
+    let trimmed = s.trim();
+    if trimmed.len() >= 10 {
+        let bytes = trimmed.as_bytes();
+        if bytes[4] == b'-'
+            && bytes[7] == b'-'
+            && bytes[0..4].iter().all(|b| b.is_ascii_digit())
+            && bytes[5..7].iter().all(|b| b.is_ascii_digit())
+            && bytes[8..10].iter().all(|b| b.is_ascii_digit())
+        {
+            let y = &trimmed[0..4];
+            let m = &trimmed[5..7];
+            let d = &trimmed[8..10];
+            let rest = &trimmed[10..];
+            return format!("{d}/{m}/{y}{rest}");
+        }
+    }
+    trimmed.to_string()
 }
 
 pub fn fmt_money(v: f64) -> String {
