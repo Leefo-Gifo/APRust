@@ -262,7 +262,7 @@ pub fn rebuild_tenant_ledger(user_id: i64, tenant_id: i64) -> Result<Option<Path
             .prepare(
                 "SELECT txn_date, amount, payment_method, reference_no, notes
                  FROM tenant_transactions
-                 WHERE linked_bill_id=?1 AND txn_type IN ('payment','advance')
+                 WHERE linked_bill_id=?1 AND txn_type IN ('payment','advance','held_applied')
                  ORDER BY txn_date ASC, id ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -287,7 +287,7 @@ pub fn rebuild_tenant_ledger(user_id: i64, tenant_id: i64) -> Result<Option<Path
             .prepare(
                 "SELECT txn_date, amount, payment_method, reference_no, notes
                  FROM tenant_transactions
-                 WHERE tenant_id=?1 AND txn_type IN ('payment','advance')
+                 WHERE tenant_id=?1 AND txn_type IN ('payment','advance','held_applied')
                    AND linked_bill_id IS NULL
                  ORDER BY txn_date ASC, id ASC",
             )
@@ -300,6 +300,33 @@ pub fn rebuild_tenant_ledger(user_id: i64, tenant_id: i64) -> Result<Option<Path
                     r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                     r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                     r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                ))
+            })
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect();
+        rows
+    };
+
+    let held_reserve_txns: Vec<(String, String, String, f64, String, String, String)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT txn_date, txn_type, description, amount, payment_method, reference_no, notes
+                 FROM tenant_transactions
+                 WHERE tenant_id=?1 AND txn_type IN ('held_reserve','held_applied','held_refund')
+                 ORDER BY txn_date ASC, id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![tenant_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    r.get::<_, f64>(3)?,
+                    r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(6)?.unwrap_or_default(),
                 ))
             })
             .map_err(|e| e.to_string())?
@@ -714,6 +741,100 @@ pub fn rebuild_tenant_ledger(user_id: i64, tenant_id: i64) -> Result<Option<Path
             }
             ws.get_row_dimension_mut(&row)
                 .set_height(calc_row_height(&[(&txt, 30.0)], 24.0));
+            row += 1;
+        }
+    }
+
+    // 3a. Held Advance Reserve Ledger Section
+    if !held_reserve_txns.is_empty() {
+        row += 1;
+        ws.add_merge_cells(format!("A{row}:S{row}"));
+        ws.get_cell_mut((1, row))
+            .set_value("HELD ADVANCE RESERVE LEDGER (LOCKED FUNDS — APPLIED OR RETURNED MANUALLY)");
+        style_cell(
+            ws,
+            1,
+            row,
+            10.0,
+            true,
+            "FFFFFFFF",
+            Some("FF4338CA"),
+            border,
+            HorizontalAlignmentValues::Center,
+            VerticalAlignmentValues::Center,
+            false,
+        );
+        ws.get_row_dimension_mut(&row).set_height(26.0);
+        row += 1;
+
+        let mut running_res = 0.0;
+        for (hr_date, hr_type, hr_desc, hr_amt, hr_method, hr_ref, hr_notes) in &held_reserve_txns {
+            let hr_dmy = fmt_date_dmy(hr_date);
+            let (lbl, col_hex, bg_hex) = match hr_type.as_str() {
+                "held_reserve" => {
+                    running_res = round2(running_res + *hr_amt);
+                    ("Held in Reserve", "FF4338CA", "FFEEF2FF")
+                }
+                "held_applied" => {
+                    running_res = round2((running_res - *hr_amt).max(0.0));
+                    ("Applied to Bill", "FF15803D", "FFECFDF5")
+                }
+                _ => {
+                    running_res = round2((running_res - *hr_amt).max(0.0));
+                    ("Reserve Returned", "FFB45309", "FFFFFBEB")
+                }
+            };
+            ws.get_cell_mut((1, row)).set_value("Held Reserve");
+            ws.get_cell_mut((2, row)).set_value(&hr_dmy);
+            for c in 3..=11u32 {
+                ws.get_cell_mut((c, row)).set_value("—");
+            }
+            ws.get_cell_mut((12, row)).set_value_number(round2(*hr_amt));
+            set_money_fmt(ws, 12, row);
+            ws.get_cell_mut((13, row)).set_value_number(if hr_type == "held_reserve" { round2(*hr_amt) } else { 0.0 });
+            set_money_fmt(ws, 13, row);
+            ws.get_cell_mut((14, row)).set_value(&hr_dmy);
+            ws.get_cell_mut((15, row)).set_value_number(running_res);
+            set_money_fmt(ws, 15, row);
+            let mut desc = if !hr_desc.is_empty() { hr_desc.clone() } else { lbl.to_string() };
+            if !hr_method.is_empty() {
+                desc.push_str(&format!(" via {hr_method}"));
+            }
+            if !hr_ref.is_empty() {
+                desc.push_str(&format!(" (Ref {hr_ref})"));
+            }
+            ws.get_cell_mut((16, row)).set_value(&desc);
+            ws.get_cell_mut((17, row)).set_value(lbl);
+            let note_txt = if hr_notes.trim().is_empty() {
+                format!("Reserve balance after: {}", fmt_money(running_res))
+            } else {
+                hr_notes.trim().to_string()
+            };
+            ws.get_cell_mut((18, row)).set_value(&note_txt);
+            ws.get_cell_mut((19, row)).set_value("—");
+            ws.get_row_dimension_mut(&row)
+                .set_height(calc_row_height(&[(&desc, 30.0), (&note_txt, 34.0)], 24.0));
+            for col in 1..=19u32 {
+                let (bold, color) = if col == 17 { (true, col_hex) } else { (false, "FF0F172A") };
+                let halign = match col {
+                    1 | 2 | 14 | 17 => HorizontalAlignmentValues::Center,
+                    16 | 18 | 19 => HorizontalAlignmentValues::Left,
+                    _ => HorizontalAlignmentValues::Right,
+                };
+                style_cell(
+                    ws,
+                    col,
+                    row,
+                    10.0,
+                    bold,
+                    color,
+                    Some(bg_hex),
+                    border,
+                    halign,
+                    VerticalAlignmentValues::Center,
+                    matches!(col, 16 | 17 | 18 | 19),
+                );
+            }
             row += 1;
         }
     }

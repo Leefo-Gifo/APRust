@@ -848,20 +848,41 @@ pub fn fetch_tenant_totals(tenant_id: i64) -> (f64, f64) {
         .unwrap_or(0.0);
     let paid_gross = conn
         .query_row(
-            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE tenant_id=?1 AND txn_type IN ('payment','advance')",
+            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE tenant_id=?1 AND txn_type IN ('payment','advance','held_reserve')",
             params![tenant_id],
             |r| r.get::<_, f64>(0),
         )
         .unwrap_or(0.0);
     let credit_refunded = conn
         .query_row(
-            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE tenant_id=?1 AND txn_type='credit_refund'",
+            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE tenant_id=?1 AND txn_type IN ('credit_refund','held_refund')",
             params![tenant_id],
             |r| r.get::<_, f64>(0),
         )
         .unwrap_or(0.0);
     let paid = round2((paid_gross - credit_refunded).max(0.0));
     (billed, paid)
+}
+
+pub fn get_tenant_held_reserve(tenant_id: i64) -> f64 {
+    let Ok(conn) = open_conn() else {
+        return 0.0;
+    };
+    let added = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE tenant_id=?1 AND txn_type='held_reserve'",
+            params![tenant_id],
+            |r| r.get::<_, f64>(0),
+        )
+        .unwrap_or(0.0);
+    let used = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE tenant_id=?1 AND txn_type IN ('held_applied','held_refund')",
+            params![tenant_id],
+            |r| r.get::<_, f64>(0),
+        )
+        .unwrap_or(0.0);
+    round2((added - used).max(0.0))
 }
 
 pub fn fetch_tenant_bills(tenant_id: i64) -> Vec<TenantBill> {
@@ -1036,6 +1057,7 @@ pub fn get_dashboard_metrics(user_id: i64) -> DashboardMetrics {
             total_collected: 0.0,
             total_outstanding: 0.0,
             advance_credit: 0.0,
+            held_reserve_total: 0.0,
             deposits_held: 0.0,
             unpaid_count: 0,
             active_tenants: 0,
@@ -1057,14 +1079,14 @@ pub fn get_dashboard_metrics(user_id: i64) -> DashboardMetrics {
     );
     let total_collected_gross = conn
         .query_row(
-            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE user_id=?1 AND txn_type IN ('payment','advance')",
+            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE user_id=?1 AND txn_type IN ('payment','advance','held_reserve')",
             params![user_id],
             |r| r.get::<_, f64>(0),
         )
         .unwrap_or(0.0);
     let total_credit_refunded = conn
         .query_row(
-            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE user_id=?1 AND txn_type='credit_refund'",
+            "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions WHERE user_id=?1 AND txn_type IN ('credit_refund','held_refund')",
             params![user_id],
             |r| r.get::<_, f64>(0),
         )
@@ -1103,6 +1125,7 @@ pub fn get_dashboard_metrics(user_id: i64) -> DashboardMetrics {
 
     let mut total_outstanding = 0.0;
     let mut advance_credit = 0.0;
+    let mut held_reserve_total = 0.0;
     if let Ok(mut stmt) = conn.prepare("SELECT id, is_active FROM tenants WHERE user_id=?1") {
         if let Ok(iter) = stmt.query_map(params![user_id], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, i32>(1)? != 0))
@@ -1114,11 +1137,15 @@ pub fn get_dashboard_metrics(user_id: i64) -> DashboardMetrics {
                 } else if b < -0.009 && is_act {
                     advance_credit += -b;
                 }
+                if is_act {
+                    held_reserve_total += get_tenant_held_reserve(tid);
+                }
             }
         }
     }
     total_outstanding = round2(total_outstanding);
     advance_credit = round2(advance_credit);
+    held_reserve_total = round2(held_reserve_total);
 
     let mut months = Vec::with_capacity(6);
     let mut billed_series = Vec::with_capacity(6);
@@ -1186,6 +1213,7 @@ pub fn get_dashboard_metrics(user_id: i64) -> DashboardMetrics {
         total_collected,
         total_outstanding,
         advance_credit,
+        held_reserve_total,
         deposits_held,
         unpaid_count,
         active_tenants,

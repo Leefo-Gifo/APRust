@@ -9,7 +9,7 @@ use crate::db::{
     fetch_bill_by_id, fetch_campus_water_record, fetch_last_water_reading, fetch_tenant_bills,
     fetch_tenant_ledger, fetch_tenant_totals, fetch_txn_by_id, get_dashboard_metrics,
     get_last_meter_readings, get_owner_max_members, get_owner_name_phone, get_profile,
-    get_tab_gates, get_tenant_balance, get_tenant_by_id, has_any_user, init_database,
+    get_tab_gates, get_tenant_balance, get_tenant_by_id, get_tenant_held_reserve, has_any_user, init_database,
     list_properties, list_tenants, log_edit, open_conn, save_property, save_tenant,
     toggle_tenant_active, update_profile_dir, upsert_campus_water_record, upsert_profile,
 };
@@ -119,8 +119,19 @@ pub struct TenantRecordsResponse {
     pub total_billed: f64,
     pub total_paid: f64,
     pub balance: f64,
+    pub held_reserve: f64,
     pub bills: Vec<TenantBill>,
     pub transactions: Vec<TenantTransaction>,
+}
+
+#[derive(Deserialize)]
+pub struct ApplyReserveInput {
+    pub user_id: i64,
+    pub tenant_id: i64,
+    pub bill_id: i64,
+    pub amount: f64,
+    pub date: String,
+    pub notes: String,
 }
 
 #[derive(Deserialize)]
@@ -136,6 +147,8 @@ pub struct PaymentInput {
     pub notes: String,
     #[serde(default)]
     pub overpay_mode: String,
+    #[serde(default)]
+    pub hold_in_reserve: bool,
 }
 
 #[derive(Deserialize)]
@@ -750,6 +763,7 @@ pub fn get_tenant_records(tenant_id: i64) -> Result<TenantRecordsResponse, Strin
     let tenant = get_tenant_by_id(tenant_id).ok_or_else(|| "Tenant not found.".to_string())?;
     let (total_billed, total_paid) = fetch_tenant_totals(tenant_id);
     let balance = get_tenant_balance(tenant_id);
+    let held_reserve = get_tenant_held_reserve(tenant_id);
     let bills = fetch_tenant_bills(tenant_id);
     let transactions = fetch_tenant_ledger(tenant_id);
     Ok(TenantRecordsResponse {
@@ -757,6 +771,7 @@ pub fn get_tenant_records(tenant_id: i64) -> Result<TenantRecordsResponse, Strin
         total_billed,
         total_paid,
         balance,
+        held_reserve,
         bills,
         transactions,
     })
@@ -778,8 +793,45 @@ pub fn record_payment(input: PaymentInput) -> Result<i64, String> {
         return Err("Enter a valid positive amount.".into());
     }
     let info = get_tenant_by_id(input.tenant_id).ok_or_else(|| "Tenant not found.".to_string())?;
-    let ttype = if input.is_advance { "advance" } else { "payment" };
     let tendered = round2(input.amount);
+
+    // Locked Held Advance Reserve path (does NOT auto-apply to next bill via FIFO)
+    if input.is_advance && input.hold_in_reserve {
+        let desc = format!("Held advance reserve received ({})", fmt_money(tendered));
+        let notes = if input.notes.trim().is_empty() {
+            "Locked in Held Reserve (apply to a chosen bill or return anytime)".to_string()
+        } else {
+            input.notes.trim().to_string()
+        };
+        let conn = open_conn().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO tenant_transactions
+             (user_id, tenant_id, property_id, txn_date, txn_type, description,
+              amount, payment_method, reference_no, notes)
+             VALUES (?1,?2,?3,?4,'held_reserve',?5,?6,?7,?8,?9)",
+            params![
+                input.user_id, info.id, info.property_id, input.date.trim(),
+                desc, tendered, input.method, input.reference.trim(), notes
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        let txn_id = conn.last_insert_rowid();
+        drop(conn);
+        if let Err(e) = rebuild_tenant_ledger(input.user_id, info.id) {
+            log_error(&format!("Excel rebuild after held reserve failed: {e}"));
+        }
+        log_edit(
+            input.user_id,
+            Some(info.id),
+            Some(txn_id),
+            "record_held_reserve",
+            None,
+            Some(json!({"amount": tendered, "method": input.method, "reference": input.reference.trim()})),
+        );
+        return Ok(txn_id);
+    }
+
+    let ttype = if input.is_advance { "advance" } else { "payment" };
     let overpay_mode = input.overpay_mode.trim().to_lowercase();
     let due_ref = if !input.is_advance {
         if let Some(bid) = input.linked_bill_id {
@@ -795,6 +847,7 @@ pub fn record_payment(input: PaymentInput) -> Result<i64, String> {
     } else {
         0.0
     };
+    let mut split_reserve = 0.0;
     let (applied_amount, desc, final_notes, change_returned) = if excess > 0.009 && overpay_mode == "return" {
         let net = round2(due_ref);
         let d = format!(
@@ -813,6 +866,25 @@ pub fn record_payment(input: PaymentInput) -> Result<i64, String> {
             format!("{} | {}", input.notes.trim(), extra)
         };
         (net, d, n, excess)
+    } else if excess > 0.009 && overpay_mode == "reserve" {
+        split_reserve = excess;
+        let net = round2(due_ref);
+        let d = format!(
+            "Payment received ({} extra held in reserve)",
+            fmt_money(excess)
+        );
+        let extra = format!(
+            "Tendered {}; {} applied to bill, {} locked in Held Reserve",
+            fmt_money(tendered),
+            fmt_money(net),
+            fmt_money(excess)
+        );
+        let n = if input.notes.trim().is_empty() {
+            extra
+        } else {
+            format!("{} | {}", input.notes.trim(), extra)
+        };
+        (net, d, n, 0.0)
     } else if excess > 0.009 {
         let d = if input.is_advance { "Advance payment".to_string() } else { "Payment received".to_string() };
         let extra = format!(
@@ -844,6 +916,25 @@ pub fn record_payment(input: PaymentInput) -> Result<i64, String> {
     )
     .map_err(|e| e.to_string())?;
     let txn_id = conn.last_insert_rowid();
+    if split_reserve > 0.009 {
+        let r_desc = format!("Held advance reserve (from payment #{txn_id})");
+        let r_notes = format!(
+            "Split from payment of {}: {} held locked for future bill",
+            fmt_money(tendered),
+            fmt_money(split_reserve)
+        );
+        conn.execute(
+            "INSERT INTO tenant_transactions
+             (user_id, tenant_id, property_id, txn_date, txn_type, description,
+              amount, payment_method, reference_no, notes)
+             VALUES (?1,?2,?3,?4,'held_reserve',?5,?6,?7,?8,?9)",
+            params![
+                input.user_id, info.id, info.property_id, input.date.trim(),
+                r_desc, split_reserve, input.method, input.reference.trim(), r_notes
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     drop(conn);
 
     let _ = recompute_tenant_from_transactions(info.id, true);
@@ -1011,7 +1102,7 @@ pub fn record_credit_refund(input: CreditRefundInput) -> Result<i64, String> {
     let txn_id = conn.last_insert_rowid();
     drop(conn);
 
-    // Recompute balances and rebuild Tenant Excel ledger (no receipt PDF generated per v1.3.0 spec)
+    // Recompute balances and rebuild Tenant Excel ledger (no receipt PDF generated)
     let _ = recompute_tenant_from_transactions(info.id, false);
     if let Err(e) = rebuild_tenant_ledger(input.user_id, info.id) {
         log_error(&format!("Excel rebuild after credit refund failed: {e}"));
@@ -1098,6 +1189,148 @@ pub fn delete_credit_refund(user_id: i64, txn_id: i64) -> Result<(), String> {
         Some(txn_id),
         "delete_credit_refund",
         Some(json!({"amount": old.amount})),
+        None,
+    );
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn apply_held_reserve(input: ApplyReserveInput) -> Result<i64, String> {
+    let amt = round2(input.amount);
+    if amt <= 0.0 {
+        return Err("Enter a valid positive amount to apply.".into());
+    }
+    let info = get_tenant_by_id(input.tenant_id).ok_or_else(|| "Tenant not found.".to_string())?;
+    let bill = fetch_bill_by_id(input.bill_id).ok_or_else(|| "Bill not found.".to_string())?;
+    if bill.tenant_id != info.id {
+        return Err("Selected bill does not belong to this tenant.".into());
+    }
+    let avail_res = get_tenant_held_reserve(info.id);
+    if avail_res <= 0.009 {
+        return Err("This tenant has no Held Reserve balance available.".into());
+    }
+    if amt > avail_res + 0.009 {
+        return Err(format!("Amount exceeds Held Reserve ({}).", fmt_money(avail_res)));
+    }
+    let bill_due = bill.balance_remaining.max(0.0);
+    if bill_due <= 0.009 {
+        return Err("This bill is already paid in full.".into());
+    }
+    if amt > bill_due + 0.009 {
+        return Err(format!("Amount exceeds bill balance remaining ({}).", fmt_money(bill_due)));
+    }
+    let apply_amt = amt.min(round2(avail_res)).min(round2(bill_due));
+    let desc = format!("Applied from Held Reserve to {}", bill.billing_month);
+    let notes = if input.notes.trim().is_empty() {
+        format!("Moved {} from Held Reserve to Bill #{} ({})", fmt_money(apply_amt), bill.id, bill.billing_month)
+    } else {
+        input.notes.trim().to_string()
+    };
+
+    let conn = open_conn().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO tenant_transactions
+         (user_id, tenant_id, property_id, txn_date, txn_type, description,
+          amount, payment_method, linked_bill_id, notes)
+         VALUES (?1,?2,?3,?4,'held_applied',?5,?6,'Held Reserve',?7,?8)",
+        params![
+            input.user_id, info.id, info.property_id, input.date.trim(),
+            desc, apply_amt, bill.id, notes
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    let txn_id = conn.last_insert_rowid();
+    drop(conn);
+
+    let _ = recompute_tenant_from_transactions(info.id, false);
+    if let Err(e) = rebuild_tenant_ledger(input.user_id, info.id) {
+        log_error(&format!("Excel rebuild after applying held reserve failed: {e}"));
+    }
+    log_edit(
+        input.user_id,
+        Some(info.id),
+        Some(txn_id),
+        "apply_held_reserve",
+        None,
+        Some(json!({"amount": apply_amt, "bill_id": bill.id, "billing_month": bill.billing_month})),
+    );
+    Ok(txn_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn refund_held_reserve(input: CreditRefundInput) -> Result<i64, String> {
+    let amt = round2(input.amount);
+    if amt <= 0.0 {
+        return Err("Enter a valid positive refund amount.".into());
+    }
+    let info = get_tenant_by_id(input.tenant_id).ok_or_else(|| "Tenant not found.".to_string())?;
+    let avail_res = get_tenant_held_reserve(info.id);
+    if avail_res <= 0.009 {
+        return Err("This tenant has no Held Reserve balance to return.".into());
+    }
+    if amt > avail_res + 0.009 {
+        return Err(format!("Refund exceeds Held Reserve ({}).", fmt_money(avail_res)));
+    }
+    let refund_amt = amt.min(round2(avail_res));
+    let desc = format!("Held Reserve returned to tenant ({})", fmt_money(refund_amt));
+    let notes = if input.notes.trim().is_empty() {
+        format!("Returned {} from Held Reserve to tenant", fmt_money(refund_amt))
+    } else {
+        input.notes.trim().to_string()
+    };
+
+    let conn = open_conn().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO tenant_transactions
+         (user_id, tenant_id, property_id, txn_date, txn_type, description,
+          amount, payment_method, reference_no, notes)
+         VALUES (?1,?2,?3,?4,'held_refund',?5,?6,?7,?8,?9)",
+        params![
+            input.user_id, info.id, info.property_id, input.date.trim(),
+            desc, refund_amt, input.method, input.reference.trim(), notes
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    let txn_id = conn.last_insert_rowid();
+    drop(conn);
+
+    if let Err(e) = rebuild_tenant_ledger(input.user_id, info.id) {
+        log_error(&format!("Excel rebuild after held reserve refund failed: {e}"));
+    }
+    log_edit(
+        input.user_id,
+        Some(info.id),
+        Some(txn_id),
+        "refund_held_reserve",
+        None,
+        Some(json!({"amount": refund_amt, "method": input.method, "reference": input.reference.trim()})),
+    );
+    Ok(txn_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn delete_held_txn(user_id: i64, txn_id: i64) -> Result<(), String> {
+    let old = fetch_txn_by_id(txn_id).ok_or_else(|| "Transaction not found.".to_string())?;
+    if old.txn_type == "held_reserve" {
+        let cur_res = get_tenant_held_reserve(old.tenant_id);
+        if cur_res + 0.009 < old.amount {
+            return Err("Cannot delete this reserve because part or all of it has already been applied or returned.".into());
+        }
+    }
+    let conn = open_conn().map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM tenant_transactions WHERE id=?1", params![txn_id])
+        .map_err(|e| e.to_string())?;
+    drop(conn);
+    let _ = recompute_tenant_from_transactions(old.tenant_id, false);
+    if let Err(e) = rebuild_tenant_ledger(user_id, old.tenant_id) {
+        log_error(&format!("Excel rebuild after deleting held reserve txn failed: {e}"));
+    }
+    log_edit(
+        user_id,
+        Some(old.tenant_id),
+        Some(txn_id),
+        "delete_held_txn",
+        Some(json!({"txn_type": old.txn_type, "amount": old.amount})),
         None,
     );
     Ok(())

@@ -1,5 +1,5 @@
 // =============================================================================
-// Apex Ledger Pro v1.3.0 — Apple Glassmorphic Tauri v2 Frontend
+// Apex Ledger Pro v1.4.0 — Apple Glassmorphic Tauri v2 Frontend
 // Auto (System) / Light / Dark · Custom Glass Dropdowns · Zero Native Selects
 // 100% Wired to the Pure-Rust Backend (40 Tauri Commands)
 // =============================================================================
@@ -22,7 +22,7 @@ const ADJ_TYPES = [
   { value: 'deposit_refund', label: 'Deposit Refund (no balance effect)' },
 ];
 const DEBIT_TYPES = new Set(['bill', 'damage_charge', 'other_debit', 'credit_refund']);
-const CREDIT_TYPES = new Set(['payment', 'advance', 'other_credit', 'deposit_adjust']);
+const CREDIT_TYPES = new Set(['payment', 'advance', 'other_credit', 'deposit_adjust', 'held_applied']);
 
 const ICONS = {
   dashboard: '<rect x="3" y="3" width="7" height="8" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="15" width="7" height="6" rx="2"/>',
@@ -51,6 +51,7 @@ const ICONS = {
   play: '<polygon points="6 4 20 12 6 20 6 4"/>',
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
   refund: '<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
 };
 const ic = (k, s = 15) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k] || ''}</svg>`;
 
@@ -331,7 +332,7 @@ const state = {
   reportMonth: currentMonthStr(),
   reportTenantId: null,
   // Modal form temp values (for custom dropdowns inside modals)
-  pf: {}, tf: {}, pm: {}, epm: {}, adj: {}, cr: {}, ecr: {},
+  pf: {}, tf: {}, pm: {}, epm: {}, adj: {}, cr: {}, ecr: {}, hr: {},
   modalBill: null,
 };
 
@@ -517,7 +518,7 @@ function renderAuth() {
         <div style="text-align:center;margin-bottom:20px">
           <div class="brand-icon" style="margin:0 auto 12px;width:40px;height:40px;font-size:18px;border-radius:12px">A</div>
           <h1 style="margin:0;font-size:23px;font-weight:700;letter-spacing:-0.025em">${isSu ? 'Create Account' : 'Welcome Back'}</h1>
-          <p class="page-sub">Apex Ledger Pro · v${esc(state.status?.version || '1.3.0')}</p>
+          <p class="page-sub">Apex Ledger Pro · v${esc(state.status?.version || '1.4.0')}</p>
         </div>
 
         <div class="seg-control mb-14" style="grid-template-columns:1fr 1fr;padding:4px">
@@ -677,7 +678,7 @@ function renderDashboard() {
     </div>
 
     <div class="kpi-grid-4 mb-14">
-      <div class="card kpi fade-up" style="--d:120ms"><span class="kpi-label">Advance Credit</span><div class="kpi-val" style="color:var(--blue-fg)" data-odo="${d.advance_credit}" data-money="1">${fmt(d.advance_credit)}</div></div>
+      <div class="card kpi fade-up" style="--d:120ms"><span class="kpi-label">Advance Credit</span><div class="kpi-val" style="color:var(--blue-fg)" data-odo="${d.advance_credit}" data-money="1">${fmt(d.advance_credit)}</div>${d.held_reserve_total > 0.009 ? `<div class="kpi-hint" style="color:var(--indigo-fg)">+ ${fmt(d.held_reserve_total)} Held Reserve</div>` : ''}</div>
       <div class="card kpi fade-up" style="--d:140ms"><span class="kpi-label">Unpaid Bills</span><div class="kpi-val" style="color:var(--amber-fg)" data-odo="${d.unpaid_count}" data-money="0">${d.unpaid_count}</div></div>
       <div class="card kpi fade-up" style="--d:160ms"><span class="kpi-label">Active Tenants</span><div class="kpi-val" data-odo="${d.active_tenants}" data-money="0">${d.active_tenants}</div></div>
       <div class="card kpi fade-up" style="--d:180ms"><span class="kpi-label">Properties</span><div class="kpi-val" data-odo="${d.property_count}" data-money="0">${d.property_count}</div></div>
@@ -849,7 +850,7 @@ function renderOwner() {
               <div class="a4-mark">A</div>
               <div style="min-width:0">
                 <div style="font-size:13.5px;font-weight:700;color:#0F172A">Apex Ledger <span style="color:#1E293B">Pro</span></div>
-                <div style="font-size:10px;color:#64748B">Property Accounts | v${esc(state.status?.version || '1.3.0')}</div>
+                <div style="font-size:10px;color:#64748B">Property Accounts | v${esc(state.status?.version || '1.4.0')}</div>
               </div>
             </div>
             <div style="text-align:right;flex-shrink:0">
@@ -1613,10 +1614,11 @@ function renderRecords() {
     </div>
 
     ${!d ? `<div class="card card-pad page-sub">Select a tenant to inspect their ledger.</div>` : `
-      <div class="kpi-grid-3 mb-14">
+      <div class="kpi-grid-4 mb-14">
         <div class="card kpi fade-up" style="--d:25ms"><span class="kpi-label">Total Billed</span><div class="kpi-val">${fmt(d.total_billed)}</div></div>
         <div class="card kpi fade-up" style="--d:50ms"><span class="kpi-label">Total Paid</span><div class="kpi-val" style="color:var(--green-fg)">${fmt(d.total_paid)}</div></div>
         <div class="card kpi fade-up" style="--d:75ms"><span class="kpi-label">Net Balance Due</span><div class="kpi-val" style="color:${d.balance>0.01?'var(--red-fg)':'var(--green-fg)'}">${fmt(d.balance)}</div></div>
+        <div class="card kpi fade-up" style="--d:100ms"><div class="kpi-top"><span class="kpi-label">Held Reserve</span><span class="kpi-ico" style="color:var(--indigo-fg);background:var(--indigo-soft)">${ic('lock',12)}</span></div><div class="kpi-val" style="color:var(--indigo-fg)">${fmt(d.held_reserve || 0)}</div></div>
       </div>
 
       <div class="card card-pad fill-card fade-up" style="--d:110ms">
@@ -1628,6 +1630,9 @@ function renderRecords() {
           <div class="row">
             <button type="button" class="btn btn-tint-green btn-sm" onclick="openPaymentModal(false)">${ic('plus',13)} Payment</button>
             <button type="button" class="btn btn-tint-indigo btn-sm" onclick="openPaymentModal(true)">Advance</button>
+            ${(d.held_reserve || 0) > 0.009 ? `
+              <button type="button" class="btn btn-tint-indigo btn-sm" onclick="openApplyReserveModal()">${ic('lock',12)} Apply Reserve</button>
+              <button type="button" class="btn btn-tint-amber btn-sm" onclick="openRefundReserveModal()">${ic('refund',12)} Return Reserve</button>` : ''}
             ${d.balance < -0.009 ? `<button type="button" class="btn btn-tint-amber btn-sm" onclick="openCreditRefundModal()">${ic('refund',13)} Return Credit (${fmt(-d.balance)})</button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" onclick="openAdjustmentModal()">Adjustment</button>
             ${d.tenant.is_active ? `<button type="button" class="btn btn-tint-red btn-sm" onclick="openSettleWizard(1)">${ic('logout',13)} Settle &amp; Exit</button>` : ''}
@@ -1674,16 +1679,28 @@ function renderRecords() {
                     const cr = isCr ? Number(t.amount || 0) : 0;
                     running += dr - cr;
                     const balColor = running > 0.01 ? 'var(--red-fg)' : 'var(--green-fg)';
+                    const isHeldMeta = t.txn_type === 'held_reserve' || t.txn_type === 'held_refund';
+                    const badgeCls = (t.txn_type==='payment'||t.txn_type==='advance'||t.txn_type==='held_applied')
+                      ? 'b-green'
+                      : t.txn_type==='held_reserve' ? 'b-indigo'
+                      : t.txn_type==='bill' ? 'b-gray'
+                      : t.txn_type==='credit_refund' ? 'b-blue'
+                      : 'b-amber';
+                    const descExtra = t.txn_type==='held_reserve'
+                      ? ` <span class="badge b-indigo" style="margin-left:6px">+${fmt(t.amount)} Reserve</span>`
+                      : t.txn_type==='held_refund'
+                      ? ` <span class="badge b-amber" style="margin-left:6px">−${fmt(t.amount)} Reserve</span>`
+                      : '';
                     return `
                       <tr>
                         <td style="color:var(--text-3)">#${t.id}</td>
                         <td>${esc(fmtDate(t.txn_date))}</td>
-                        <td><span class="badge ${t.txn_type==='payment'||t.txn_type==='advance'?'b-green':t.txn_type==='bill'?'b-gray':t.txn_type==='credit_refund'?'b-blue':'b-amber'}">${esc(t.txn_type.replace(/_/g,' '))}</span></td>
-                        <td>${esc(t.description)}</td>
+                        <td><span class="badge ${badgeCls}">${esc(t.txn_type.replace(/_/g,' '))}</span></td>
+                        <td>${esc(t.description)}${descExtra}</td>
                         <td style="color:var(--text-2)">${esc(t.payment_method || '—')}</td>
                         <td class="num" style="color:${dr>0?'var(--red-fg)':'var(--text-3)'};font-weight:${dr>0?600:400}">${dr > 0 ? fmt(dr) : '—'}</td>
                         <td class="num" style="color:${cr>0?'var(--green-fg)':'var(--text-3)'};font-weight:${cr>0?600:400}">${cr > 0 ? fmt(cr) : '—'}</td>
-                        <td class="num" style="font-weight:700;color:${balColor}">${fmt(running)}</td>
+                        <td class="num" style="font-weight:700;color:${balColor}">${isHeldMeta ? `<span style="color:var(--text-3);font-weight:500">${fmt(running)}</span>` : fmt(running)}</td>
                         <td class="num" style="white-space:nowrap">
                           ${(t.txn_type==='payment'||t.txn_type==='advance') ? `
                             <button type="button" class="ico-act" title="Edit" onclick="openEditPaymentById(${t.id})">${ic('edit',12)}</button>
@@ -1691,6 +1708,8 @@ function renderRecords() {
                           ` : t.txn_type==='credit_refund' ? `
                             <button type="button" class="ico-act" title="Edit Refund" onclick="openEditCreditRefundById(${t.id})">${ic('edit',12)}</button>
                             <button type="button" class="ico-act red" title="Delete Refund" onclick="confirmDeleteCreditRefund(${t.id})">${ic('trash',12)}</button>
+                          ` : (t.txn_type==='held_reserve'||t.txn_type==='held_applied'||t.txn_type==='held_refund') ? `
+                            <button type="button" class="ico-act red" title="Delete Reserve Entry" onclick="confirmDeleteHeldTxn(${t.id})">${ic('trash',12)}</button>
                           ` : '<span style="color:var(--text-3)">—</span>'}
                         </td>
                       </tr>`;
@@ -1792,8 +1811,16 @@ function getPaymentDueTarget() {
 function setOverpayMode(mode) {
   state.pm.overpay_mode = mode;
   document.getElementById('op-opt-adjust')?.classList.toggle('active', mode === 'adjust');
+  document.getElementById('op-opt-reserve')?.classList.toggle('active', mode === 'reserve');
   document.getElementById('op-opt-return')?.classList.toggle('active', mode === 'return');
   updatePaymentOverpay();
+}
+function setAdvanceHoldMode(hold) {
+  state.pm.hold_in_reserve = !!hold;
+  document.getElementById('adv-opt-fifo')?.classList.toggle('active', !hold);
+  document.getElementById('adv-opt-hold')?.classList.toggle('active', !!hold);
+  const btn = document.getElementById('pm-submit-btn');
+  if (btn) btn.textContent = hold ? 'Lock in Held Reserve' : 'Record & Receipt';
 }
 function updatePaymentOverpay() {
   if (state.pm?.is_advance) return;
@@ -1813,18 +1840,21 @@ function updatePaymentOverpay() {
   const s = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
   s('op-due', fmt(due));
   s('op-extra', fmt(excess));
-  s('op-adj-sub', `Apply ${fmt(tendered)} · ${fmt(excess)} credit for next bill`);
-  s('op-ret-sub', `Apply ${fmt(due)} · return ${fmt(excess)} change now`);
+  s('op-adj-sub', `Auto-deduct ${fmt(excess)} next bill`);
+  s('op-res-sub', `Lock ${fmt(excess)} until you apply it`);
+  s('op-ret-sub', `Return ${fmt(excess)} change now`);
   const btn = document.getElementById('pm-submit-btn');
   if (btn) {
     btn.textContent = state.pm.overpay_mode === 'return'
       ? `Apply ${fmt(due)} & Return ${fmt(excess)}`
+      : state.pm.overpay_mode === 'reserve'
+      ? `Apply ${fmt(due)} & Hold ${fmt(excess)}`
       : `Record ${fmt(tendered)} (+${fmt(excess)} Credit)`;
   }
 }
 function openPaymentModal(isAdvance) {
   const bills = (state.recData?.bills || []).filter((b) => b.balance_remaining > 0.001);
-  state.pm = { method: 'Cash', linked_bill_id: '', overpay_mode: 'adjust', is_advance: !!isAdvance };
+  state.pm = { method: 'Cash', linked_bill_id: '', overpay_mode: 'adjust', is_advance: !!isAdvance, hold_in_reserve: false };
   const billItems = [{ value: '', label: 'Unlinked (FIFO oldest first)' }].concat(bills.map((b) => ({ value: String(b.id), label: `#${b.id} — ${b.billing_month} (${fmt(b.balance_remaining)})` })));
   openModal(isAdvance ? 'Record Advance' : 'Record Payment', `
     <form onsubmit="submitPayment(event, ${isAdvance})">
@@ -1836,25 +1866,43 @@ function openPaymentModal(isAdvance) {
         <div><label class="field-lbl">Method</label>${dropdown('pm-method', 'Cash', PAYMENT_METHODS, (v)=>{ state.pm.method=v; }, { block:true, left:true })}</div>
         <div><label class="field-lbl">Reference No</label><input id="pm-ref" class="input" placeholder="UTR / Cheque #" /></div>
       </div>
-      <div class="mb-12"><label class="field-lbl">Link to Bill</label>${dropdown('pm-bill', '', billItems, (v)=>{ state.pm.linked_bill_id=v; updatePaymentOverpay(); }, { block:true, left:true })}</div>
-      ${isAdvance ? '' : `
+      ${isAdvance ? `
+        <div class="overpay-box" style="background:var(--indigo-soft);border-color:rgba(94,92,230,0.32)">
+          <div class="overpay-hdr" style="color:var(--indigo-fg)"><span>How should this advance be handled?</span></div>
+          <div class="overpay-grid">
+            <button type="button" id="adv-opt-fifo" class="overpay-opt active" onclick="setAdvanceHoldMode(false)">
+              <div class="t">Auto-Apply to Next Bill</div>
+              <div class="s">Deducted automatically on the next cycle</div>
+            </button>
+            <button type="button" id="adv-opt-hold" class="overpay-opt" onclick="setAdvanceHoldMode(true)">
+              <div class="t">Hold in Reserve (Locked)</div>
+              <div class="s">Bills print normally until you apply it</div>
+            </button>
+          </div>
+        </div>
+      ` : `
+        <div class="mb-12"><label class="field-lbl">Link to Bill</label>${dropdown('pm-bill', '', billItems, (v)=>{ state.pm.linked_bill_id=v; updatePaymentOverpay(); }, { block:true, left:true })}</div>
         <div id="pm-overpay-box" class="overpay-box" style="display:none">
           <div class="overpay-hdr">
             <span>Extra Amount Paid: <span id="op-extra">₹0.00</span></span>
             <span style="font-weight:500;color:var(--text-2)">Due: <span id="op-due">₹0.00</span></span>
           </div>
-          <div class="overpay-grid">
+          <div class="overpay-grid cols-3">
             <button type="button" id="op-opt-adjust" class="overpay-opt active" onclick="setOverpayMode('adjust')">
-              <div class="t">Adjust to Next Payment</div>
-              <div class="s" id="op-adj-sub">Keep extra as advance credit</div>
+              <div class="t">Auto Next Bill</div>
+              <div class="s" id="op-adj-sub">Auto-deduct next bill</div>
+            </button>
+            <button type="button" id="op-opt-reserve" class="overpay-opt" onclick="setOverpayMode('reserve')">
+              <div class="t">Hold in Reserve</div>
+              <div class="s" id="op-res-sub">Lock until manual apply</div>
             </button>
             <button type="button" id="op-opt-return" class="overpay-opt" onclick="setOverpayMode('return')">
-              <div class="t">Return Change to Tenant</div>
-              <div class="s" id="op-ret-sub">Return extra cash &amp; clear bill to ₹0</div>
+              <div class="t">Return Change</div>
+              <div class="s" id="op-ret-sub">Return extra cash now</div>
             </button>
           </div>
         </div>`}
-      <div class="mb-14"><label class="field-lbl">Notes</label><input id="pm-notes" class="input" placeholder="Optional note (change/refund details are logged automatically)" /></div>
+      <div class="mb-14"><label class="field-lbl">Notes</label><input id="pm-notes" class="input" placeholder="Optional note (reserve/refund details logged automatically)" /></div>
       <div class="row" style="justify-content:flex-end">
         <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
         <button type="submit" id="pm-submit-btn" class="btn btn-primary">Record &amp; Receipt</button>
@@ -1864,9 +1912,11 @@ function openPaymentModal(isAdvance) {
 async function submitPayment(e, isAdvance) {
   e.preventDefault();
   const mode = isAdvance ? 'adjust' : (state.pm.overpay_mode || 'adjust');
+  const holdRes = isAdvance && !!state.pm.hold_in_reserve;
   const tendered = parseFloat(document.getElementById('pm-amt').value) || 0;
   const due = isAdvance ? 0 : getPaymentDueTarget();
   const returned = (!isAdvance && mode === 'return' && due > 0.009 && tendered > due + 0.009);
+  const splitRes = (!isAdvance && mode === 'reserve' && due > 0.009 && tendered > due + 0.009);
   try {
     const pDate = readDateISO('pm-date');
     await invoke('record_payment', {
@@ -1876,15 +1926,18 @@ async function submitPayment(e, isAdvance) {
         date: pDate,
         method: state.pm.method || 'Cash',
         reference: document.getElementById('pm-ref').value.trim(),
-        linked_bill_id: state.pm.linked_bill_id ? parseInt(state.pm.linked_bill_id, 10) : null,
+        linked_bill_id: (!isAdvance && state.pm.linked_bill_id) ? parseInt(state.pm.linked_bill_id, 10) : null,
         notes: document.getElementById('pm-notes').value.trim(),
         overpay_mode: mode,
+        hold_in_reserve: holdRes,
       }
     });
     closeModal();
     toast(
-      isAdvance ? 'Advance recorded & receipt generated'
+      holdRes ? `Held ${fmt(tendered)} in Reserve`
+        : splitRes ? `Bill paid & ${fmt(tendered - due)} locked in Reserve`
         : returned ? `Payment recorded (${fmt(tendered - due)} change returned)`
+        : isAdvance ? 'Advance recorded & receipt generated'
         : 'Payment recorded & receipt generated'
     );
     await loadPageData('records'); renderView();
@@ -2139,6 +2192,113 @@ async function doDeleteCreditRefund(tid) {
   try {
     await invoke('delete_credit_refund', { user_id: state.user.id, txn_id: tid });
     closeModal(); toast('Credit refund deleted', 'var(--amber)');
+    await loadPageData('records'); renderView();
+  } catch (e) { toast(String(e), 'var(--red)'); }
+}
+
+// Held Advance Reserve Modals (Apply to chosen bill / Return / Delete)
+function openApplyReserveModal() {
+  const avail = Math.max(0, Number(state.recData?.held_reserve || 0));
+  const unpaid = (state.recData?.bills || []).filter((b) => b.balance_remaining > 0.009);
+  if (avail <= 0.009) return toast('No Held Reserve available.', 'var(--amber)');
+  if (!unpaid.length) return toast('No unpaid bills to apply reserve to.', 'var(--amber)');
+  const first = unpaid[unpaid.length - 1];
+  const defAmt = Math.min(avail, first.balance_remaining);
+  state.hr = { bill_id: String(first.id), method: 'Cash' };
+  const billItems = unpaid.map((b) => ({ value: String(b.id), label: `#${b.id} — ${b.billing_month} (${fmt(b.balance_remaining)} due)` }));
+  openModal('Apply Held Reserve to Bill', `
+    <form onsubmit="submitApplyReserve(event)">
+      <div class="banner banner-indigo" style="margin-bottom:12px">
+        <span>Held Reserve available: <b>${fmt(avail)}</b>. Applying moves funds straight to the chosen bill without double-counting cash collected.</span>
+      </div>
+      <div class="mb-12"><label class="field-lbl">Select Unpaid Bill *</label>${dropdown('hr-bill', state.hr.bill_id, billItems, (v)=>{
+        state.hr.bill_id = v;
+        const b = unpaid.find((x) => String(x.id) === v);
+        if (b) document.getElementById('hr-amt').value = Math.min(avail, b.balance_remaining).toFixed(2);
+      }, { block:true, left:true })}</div>
+      <div class="grid-2 mb-12">
+        <div><label class="field-lbl">Amount to Apply (₹) *</label><input id="hr-amt" type="number" step="0.01" min="0.01" class="input" value="${defAmt.toFixed(2)}" required /></div>
+        <div><label class="field-lbl">Date (DD/MM/YYYY)</label>${dateInputHtml('hr-date', todayISO())}</div>
+      </div>
+      <div class="mb-14"><label class="field-lbl">Notes</label><input id="hr-notes" class="input" placeholder="e.g. Tenant requested reserve applied to January" /></div>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">${ic('lock',13)} Apply to Bill</button>
+      </div>
+    </form>`, { icon: 'lock' });
+}
+async function submitApplyReserve(e) {
+  e.preventDefault();
+  try {
+    const aDate = readDateISO('hr-date');
+    const amt = parseFloat(document.getElementById('hr-amt').value) || 0;
+    await invoke('apply_held_reserve', {
+      input: {
+        user_id: state.user.id, tenant_id: state.recTenantId,
+        bill_id: parseInt(state.hr.bill_id, 10),
+        amount: amt, date: aDate,
+        notes: document.getElementById('hr-notes').value.trim(),
+      }
+    });
+    closeModal(); toast(`Applied ${fmt(amt)} from Held Reserve`);
+    await loadPageData('records'); renderView();
+  } catch (err) { toast(String(err), 'var(--red)'); }
+}
+function openRefundReserveModal() {
+  const avail = Math.max(0, Number(state.recData?.held_reserve || 0));
+  if (avail <= 0.009) return toast('No Held Reserve to return.', 'var(--amber)');
+  state.hr = { method: 'Cash' };
+  openModal('Return Held Reserve to Tenant', `
+    <form onsubmit="submitRefundReserve(event)">
+      <div class="banner banner-amber" style="margin-bottom:12px">
+        <span>Held Reserve available: <b>${fmt(avail)}</b>. Returning subtracts from Reserve and net collected without touching any bill or Security Deposit.</span>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('hrr-amt').value='${avail.toFixed(2)}'">Full</button>
+      </div>
+      <div class="grid-2 mb-12">
+        <div><label class="field-lbl">Refund Amount (₹) *</label><input id="hrr-amt" type="number" step="0.01" min="0.01" max="${avail.toFixed(2)}" class="input" value="${avail.toFixed(2)}" required autofocus /></div>
+        <div><label class="field-lbl">Return Date (DD/MM/YYYY)</label>${dateInputHtml('hrr-date', todayISO())}</div>
+      </div>
+      <div class="grid-2 mb-12">
+        <div><label class="field-lbl">Method</label>${dropdown('hrr-method', 'Cash', PAYMENT_METHODS, (v)=>{ state.hr.method=v; }, { block:true, left:true })}</div>
+        <div><label class="field-lbl">Reference No</label><input id="hrr-ref" class="input" placeholder="UPI / UTR / Cash note" /></div>
+      </div>
+      <div class="mb-14"><label class="field-lbl">Notes</label><input id="hrr-notes" class="input" placeholder="Reason or note (logged in Excel ledger)" /></div>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">${ic('refund',13)} Return Reserve</button>
+      </div>
+    </form>`, { icon: 'refund' });
+}
+async function submitRefundReserve(e) {
+  e.preventDefault();
+  try {
+    const rDate = readDateISO('hrr-date');
+    const amt = parseFloat(document.getElementById('hrr-amt').value) || 0;
+    await invoke('refund_held_reserve', {
+      input: {
+        user_id: state.user.id, tenant_id: state.recTenantId,
+        amount: amt, date: rDate,
+        method: state.hr.method || 'Cash',
+        reference: document.getElementById('hrr-ref').value.trim(),
+        notes: document.getElementById('hrr-notes').value.trim(),
+      }
+    });
+    closeModal(); toast(`Returned ${fmt(amt)} from Held Reserve`);
+    await loadPageData('records'); renderView();
+  } catch (err) { toast(String(err), 'var(--red)'); }
+}
+function confirmDeleteHeldTxn(tid) {
+  openModal('Delete Reserve Entry', `
+    <p class="page-sub mb-14">Delete Held Reserve transaction #${tid}? Balances, bills, and the Excel ledger will recalculate automatically.</p>
+    <div class="row" style="justify-content:flex-end">
+      <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+      <button type="button" class="btn btn-danger" onclick="doDeleteHeldTxn(${tid})">Delete Entry</button>
+    </div>`, { icon: 'trash', sm: true });
+}
+async function doDeleteHeldTxn(tid) {
+  try {
+    await invoke('delete_held_txn', { user_id: state.user.id, txn_id: tid });
+    closeModal(); toast('Reserve entry deleted', 'var(--amber)');
     await loadPageData('records'); renderView();
   } catch (e) { toast(String(e), 'var(--red)'); }
 }
@@ -2443,10 +2603,13 @@ function openSettleWizard(step) {
   const titles = { 1: 'Step 1/3 · Outstanding Dues', 2: 'Step 2/3 · Damages & Repairs', 3: 'Step 3/3 · Final Reconciliation' };
   let body = `<div class="step-bar"><div style="width:${step*33.33}%"></div></div>`;
   if (step === 1) {
-    body += `<div class="grid-2 mb-14">
+    const heldRes = Math.max(0, Number(d.held_reserve || 0));
+    body += `<div class="${heldRes > 0.009 ? 'grid-3' : 'grid-2'} mb-14">
       <div class="card kpi"><span class="kpi-label">Outstanding Dues</span><div class="kpi-val" style="color:var(--red-fg)">${fmt(out)}</div></div>
       <div class="card kpi"><span class="kpi-label">Deposit Held</span><div class="kpi-val" style="color:var(--violet-fg)">${fmt(dep)}</div></div>
+      ${heldRes > 0.009 ? `<div class="card kpi"><span class="kpi-label">Held Reserve</span><div class="kpi-val" style="color:var(--indigo-fg)">${fmt(heldRes)}</div></div>` : ''}
     </div>
+    ${heldRes > 0.009 ? `<div class="banner banner-indigo mb-12">Note: <b>${fmt(heldRes)}</b> is still locked in Held Reserve — apply or return it before finalizing exit.</div>` : ''}
     <div class="row" style="justify-content:flex-end"><button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button><button type="button" class="btn btn-primary" onclick="openSettleWizard(2)">Next: Damages →</button></div>`;
   } else if (step === 2) {
     body += `<div class="mb-12"><label class="field-lbl">Damage / Repair Charge (₹)</label><input type="number" step="0.01" min="0" class="input" value="${settleState.damages}" oninput="settleState.damages=parseFloat(this.value)||0" /></div>
@@ -2607,7 +2770,7 @@ function renderRoot() {
           <div class="brand-icon">A</div>
           <div>
             <div class="brand-name">Apex Ledger</div>
-            <div class="brand-sub">Portfolio Suite · v${esc(state.status?.version || '1.3.0')}</div>
+            <div class="brand-sub">Portfolio Suite · v${esc(state.status?.version || '1.4.0')}</div>
           </div>
         </div>
         <div class="nav-label">Workspace</div>

@@ -227,6 +227,8 @@ pub struct DashboardMetrics {
     pub total_collected: f64,
     pub total_outstanding: f64,
     pub advance_credit: f64,
+    #[serde(default)]
+    pub held_reserve_total: f64,
     pub deposits_held: f64,
     pub unpaid_count: i64,
     pub active_tenants: i64,

@@ -1,5 +1,5 @@
 /* =============================================================================
-   Apex Ledger Pro v1.3.0 — Apple-Inspired Glassmorphic Design System
+   Apex Ledger Pro v1.4.0 — Apple-Inspired Glassmorphic Design System
    Auto (System) / Light / Dark · GPU-Fast · Zero White Native GTK Dropdowns
    ============================================================================= */
 :root {
@@ -529,6 +529,7 @@ html, body {
 .b-amber { background: var(--amber-soft); color: var(--amber-fg); }
 .b-blue { background: var(--blue-soft); color: var(--blue-fg); }
 .b-orange { background: var(--accent-soft); color: var(--accent-text); }
+.b-indigo { background: var(--indigo-soft); color: var(--indigo-fg); }
 .b-gray { background: var(--surface-inset); color: var(--text-2); }
 
 /* Banner / Callout */
@@ -864,6 +865,7 @@ tbody tr:hover td { background: var(--row-hover); }
   margin-bottom: 8px;
 }
 .overpay-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.overpay-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .overpay-opt {
   padding: 9px 11px; border-radius: 10px;
   border: 1.5px solid var(--border-strong);

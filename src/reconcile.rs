@@ -87,7 +87,7 @@ pub fn recompute_tenant_from_transactions(tenant_id: i64, regen_pdfs: bool) -> R
             .prepare(
                 "SELECT linked_bill_id, COALESCE(SUM(amount),0)
                  FROM tenant_transactions
-                 WHERE tenant_id=?1 AND txn_type IN ('payment','advance')
+                 WHERE tenant_id=?1 AND txn_type IN ('payment','advance','held_applied')
                    AND linked_bill_id IS NOT NULL
                  GROUP BY linked_bill_id",
             )
@@ -147,7 +147,7 @@ pub fn recompute_tenant_from_transactions(tenant_id: i64, regen_pdfs: bool) -> R
     let unlinked_sum: f64 = conn
         .query_row(
             "SELECT COALESCE(SUM(amount),0) FROM tenant_transactions
-             WHERE tenant_id=?1 AND txn_type IN ('payment','advance')
+             WHERE tenant_id=?1 AND txn_type IN ('payment','advance','held_applied')
                AND linked_bill_id IS NULL",
             params![tenant_id],
             |r| r.get(0),

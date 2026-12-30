@@ -1,4 +1,4 @@
-# Apex Ledger Pro v1.3.0 (Pure-Rust Tauri v2 Desktop Suite)
+# Apex Ledger Pro v1.4.0 (Pure-Rust Tauri v2 Desktop Suite)
 
 Apple-inspired glassmorphic desktop suite (`Auto` system-synced / `Light` / `Dark` theme, custom frosted dropdowns, smart full-viewport dynamic layouts, Debit/Credit/Balance ledger, interactive SVG donut + bar chart, Dynamic Island toasts) powered by the **100% pure-Rust backend** (`rusqlite` v8, deterministic FIFO reconciliation, `umya-spreadsheet` live Excel formulas, overlap-free ISO A4 Glass Pill + Midnight Slate PDFs).
 
@@ -10,3 +10,4 @@ Apple-inspired glassmorphic desktop suite (`Auto` system-synced / `Light` / `Dar
 - **Overpayment & change-return handling** when recording payments: choose **Return Change to Tenant** or **Adjust to Next Payment** (advance credit) with automatic receipt and audit notes.
 - **Return Credit (`credit_refund`)** in Records to return full or partial held advance credit later without altering payment history, automatically updating net paid totals, FIFO reconciliation, and Excel ledgers.
 - **Consistent `DD/MM/YYYY` date format** across all UI screens, date inputs, file browser timestamps, PDFs, Excel ledgers, and CSV exports (while keeping ISO `YYYY-MM-DD` internally in SQLite).
+- **Held Advance Reserve** (`held_reserve` / `held_applied` / `held_refund`): lock advance payments outside automatic FIFO billing so future PDFs print normally until you manually apply them to a chosen month or return them.
